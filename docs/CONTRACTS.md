@@ -22,6 +22,13 @@ Processed BMTC-derived speeds, already map-matched to our segment IDs (see §4).
 {"timestamp": "...", "rain_mm_h": 4.2, "temperature_c": 24.0, "source": "open-meteo"}
 ```
 
+### `POST /api/traffic/watch` (prediction service → Person 1, after every `POST /v1/route` and `GET /v1/route/{id}`)
+The best route's line. Person 1 also looks for live BMTC buses along it (identified by fleet number, e.g. `KA57F6034`, never by route number) for 10 minutes; re-posting extends it. Their fixes become observations on the route's segments.
+```json
+{"route_id": "r_ab12", "coords": [[12.97, 77.59], [12.96, 77.60]]}
+```
+→ `{"ok": true, "points": 5, "expires_at": "..."}`. 422 if a point is outside Bengaluru or the route is over ~50 km; 429 when 10 routes are already watched.
+
 ### `GET /api/vehicles` (auth: dispatcher or admin token; see §5)
 ```json
 {"vehicles": [{"vehicle_id": "AMB-07", "type": "ambulance|fire", "lat": 12.97, "lon": 77.59,
@@ -68,9 +75,10 @@ Response:
  "reasons": ["Avoids red congestion on ...", "..."]}
 ```
 
-### `GET /v1/route/{route_request_id}`
+### `GET /v1/route/{route_request_id}?from_lat=&from_lon=`
 Re-evaluates the stored request against the latest data. Same body as `POST /v1/route` plus
 `"changed": true|false, "previous_best_route_id": "..."`.
+Optional `from_lat`/`from_lon` (both or neither): re-plan from the vehicle's current position; the request keeps its id. `changed` is false while the new best route is just the rest of the previous one.
 
 ### `GET /v1/model/metrics`
 `{"baseline": {"mae_kph": 0, "rmse_kph": 0}, "model": {...}, "trained_at": "...", "data_source": "..."}`
@@ -101,6 +109,14 @@ Users and vehicles are created with `python -m backend.seed` (no admin API). A r
 - `POST /api/vehicles/{vehicle_id}/location` (the responder bound to that vehicle) — body as §1, plus optional `"status"`. Marks the vehicle sharing. 403 if not their vehicle. 422 if the timestamp is > 5 min in the future. → `{"ok": true}`
 - `POST /api/vehicles/{vehicle_id}/sharing` (same responder) `{"sharing": false}` → stops sharing (status `offline`). → `{"ok": true}`
 - `GET /api/vehicles/{vehicle_id}/history?since=<iso>&limit=500` (dispatcher/admin) → `{"vehicle_id","points":[{"lat","lon","timestamp","speed_kph","heading","accuracy_m"}]}` oldest first.
+
+### Jobs and messages
+"Crew or dispatch" = the responder bound to that vehicle, or any dispatcher/admin. Others get 403.
+- `POST /api/vehicles/{vehicle_id}/assignment` (dispatcher/admin) `{"destination": [lat, lon], "label": "St John's Hospital", "note": "..."?}` → `{"ok": true, "assignment_id": 1}`. Replaces the vehicle's active job.
+- `GET /api/vehicles/{vehicle_id}/assignment` (crew or dispatch) → `{"assignment": {"assignment_id","destination","label","note","created_at"} | null}`
+- `POST /api/vehicles/{vehicle_id}/assignment/clear` (crew or dispatch) → `{"ok": true}` (the crew clears it on arrival).
+- `GET /api/vehicles/{vehicle_id}/messages?since_id=0` (crew or dispatch) → `{"vehicle_id","messages":[{"id","from","role","body","created_at"}]}`, newest 100, oldest first.
+- `POST /api/vehicles/{vehicle_id}/messages` (crew or dispatch) `{"body": "..."}` (1–500 chars) → `{"ok": true, "id": 7}`
 
 ### Traffic and weather extras (unauthenticated)
 - `GET /api/traffic/corridors` → `{"generated_at","corridors":[{"corridor_id","name","speed_kph"|null,"n_samples","n_buses","updated_at"|null,"source"}]}` (latest 15-min bucket per corridor).

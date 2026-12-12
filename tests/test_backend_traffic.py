@@ -77,6 +77,51 @@ def test_mock_collect(s, monkeypatch):
     assert {o.source for o in s.scalars(select(BusObservation))} == {"mock"}
 
 
+def test_live_collect_parses_geoquery_and_falls_back(s, monkeypatch):
+    bus = {"session": {"_vehicleId": "KA57F6034", "_routeName": "500-D"},
+           "parameters": {"lat": 12.92, "lon": 77.62, "time": 1797092864000, "isHalted": False}}
+    junk = {"session": {"_vehicleId": None}, "parameters": {}}
+    payload = {"buses": [bus, junk, None]}
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return payload
+
+    monkeypatch.setattr(config, "BMTC_MODE", "live")
+    monkeypatch.setattr(config, "BMTC_BASE_URL", "https://geoquery.example")
+    monkeypatch.setattr(bmtc.httpx, "post", lambda *a, **kw: R())
+    rows = bmtc.fetch_live([(12.92, 77.62), (12.93, 77.63)])  # same bus seen from two points: one row
+    assert len(rows) == 1 and rows[0]["route_id"] == "500-D" and rows[0]["timestamp"].year == 2026
+    assert bmtc.collect_bmtc(s) == 1 and s.get(SourceStatus, "bmtc").mode == "live"
+    payload["buses"] = []  # empty feed: labelled mock fallback, not silence
+    assert bmtc.collect_bmtc(s) > 0 and s.get(SourceStatus, "bmtc").mode == "mock"
+
+
+def test_watched_route_is_polled_then_expires(s, monkeypatch):
+    route = [[12.90 + i * 0.001, 77.60] for i in range(91)]  # ~10 km north-south
+    assert client.post("/api/traffic/watch", json={"route_id": "r1", "coords": [[0, 0], [0, 1]]}).status_code == 422
+    r = client.post("/api/traffic/watch", json={"route_id": "r1", "coords": route})
+    assert r.status_code == 200 and 4 <= r.json()["points"] <= 6
+    asked = []
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"buses": []}
+
+    def post(url, json, timeout):
+        nb = json["requiredFields"]["nearbyBuses"]
+        asked.append((float(nb["lat"]), float(nb["lng"])))
+        return R()
+
+    monkeypatch.setattr(config, "BMTC_MODE", "live")
+    monkeypatch.setattr(config, "BMTC_BASE_URL", "https://geoquery.example")
+    monkeypatch.setattr(bmtc.httpx, "post", post)
+    bmtc.collect_bmtc(s)
+    assert (12.90, 77.60) in asked and (12.99, 77.60) in asked  # both ends of the watched route
+    traffic.WATCHED["r1"] = (traffic.WATCHED["r1"][0], utcnow() - timedelta(seconds=1))
+    assert traffic.watched_points() == [] and "r1" not in traffic.WATCHED
+
+
 def test_observations_endpoint(s):
     t = utcnow() - timedelta(minutes=5)
     s.add_all([fix("b", 0.2, t), fix("b", 0.4, t + timedelta(seconds=20))])

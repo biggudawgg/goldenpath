@@ -1,0 +1,156 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
+import * as maplibregl from 'maplibre-gl'
+import type { GeoJSONSource } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import type { FeatureCollection } from 'geojson'
+import { MapPin, Navigation } from 'lucide-react'
+import { Ripple } from '@/components/ui/ripple'
+import { getHeatmap, type RouteResponse } from './api'
+import type { Fix } from './track'
+
+const STYLE = 'https://tiles.openfreemap.org/styles/liberty' // free OSM vector tiles, no key
+const BENGALURU: [number, number] = [77.5946, 12.9716]
+const TRAFFIC_MIN_ZOOM = 12 // below this a viewport holds most of the city's 15k segments
+const LEVEL_COLOR = ['match', ['get', 'level'], 'green', '#22c55e', 'yellow', '#eab308', 'orange', '#f97316', 'red', '#ef4444', '#a1a1aa']
+
+type FC = FeatureCollection
+const EMPTY: FC = { type: 'FeatureCollection', features: [] }
+const lonLat = (c: [number, number][]) => c.map(([lat, lon]) => [lon, lat])
+const lines = (routes: { coords: [number, number][] }[]): FC => ({
+  type: 'FeatureCollection',
+  features: routes.filter((r) => r.coords.length > 1).map((r) => ({
+    type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: lonLat(r.coords) },
+  })),
+})
+
+/** Accuracy circle as a polygon, so its radius is true metres at every zoom. */
+function circle(lat: number, lon: number, r: number): FC {
+  const pts = Array.from({ length: 49 }, (_, i) => {
+    const a = (i / 48) * 2 * Math.PI
+    return [lon + (r * Math.sin(a)) / (111320 * Math.cos((lat * Math.PI) / 180)), lat + (r * Math.cos(a)) / 110540]
+  })
+  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [pts] } }] }
+}
+
+type Props = {
+  fix: Fix | null
+  follow: boolean
+  onUserMove: () => void
+  route: RouteResponse | null
+  destination: [number, number] | null
+  showTraffic: boolean
+  showAlternatives: boolean
+}
+
+export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives }: Props) {
+  const box = useRef<HTMLDivElement>(null)
+  const map = useRef<maplibregl.Map | null>(null)
+  const [ready, setReady] = useState(false)
+  const [zoomedOut, setZoomedOut] = useState(false)
+  const [meEl] = useState(() => document.createElement('div'))
+  const [destEl] = useState(() => document.createElement('div'))
+  const me = useRef<maplibregl.Marker | null>(null)
+  const dest = useRef<maplibregl.Marker | null>(null)
+  const userMove = useRef(onUserMove)
+  userMove.current = onUserMove
+
+  useEffect(() => {
+    const m = new maplibregl.Map({ container: box.current!, style: STYLE, center: BENGALURU, zoom: 13, attributionControl: { compact: true } })
+    map.current = m
+    me.current = new maplibregl.Marker({ element: meEl })
+    dest.current = new maplibregl.Marker({ element: destEl, anchor: 'bottom' })
+    m.on('dragstart', () => userMove.current())
+    m.on('load', () => {
+      for (const id of ['heat', 'alt', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
+      m.addLayer({ id: 'heat', type: 'line', source: 'heat', paint: { 'line-color': LEVEL_COLOR as never, 'line-width': 3, 'line-opacity': 0.8 } })
+      m.addLayer({ id: 'alt', type: 'line', source: 'alt', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#71717a', 'line-width': 4, 'line-opacity': 0.6, 'line-dasharray': [2, 1.5] } })
+      m.addLayer({ id: 'best-casing', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } })
+      m.addLayer({ id: 'best', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 6 } })
+      m.addLayer({ id: 'acc', type: 'fill', source: 'acc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } })
+      setReady(true)
+    })
+    return () => m.remove()
+  }, [meEl, destEl])
+
+  // own position
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m || !fix) return
+    ;(m.getSource('acc') as GeoJSONSource).setData(circle(fix.lat, fix.lon, Math.max(fix.accuracy_m ?? 0, 5)))
+    me.current!.setLngLat([fix.lon, fix.lat]).addTo(m)
+    if (follow) m.easeTo({ center: [fix.lon, fix.lat], duration: 600 })
+  }, [ready, fix, follow])
+
+  // routes
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m) return
+    ;(m.getSource('best') as GeoJSONSource).setData(route ? lines([route.best]) : EMPTY)
+    ;(m.getSource('alt') as GeoJSONSource).setData(route && showAlternatives ? lines(route.alternatives) : EMPTY)
+  }, [ready, route, showAlternatives])
+
+  useEffect(() => {
+    if (!ready || !map.current) return
+    if (destination) dest.current!.setLngLat([destination[1], destination[0]]).addTo(map.current)
+    else dest.current!.remove()
+  }, [ready, destination])
+
+  // traffic heatmap for the visible area, refreshed on pan and every 60 s (CONTRACTS §3)
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m) return
+    const src = m.getSource('heat') as GeoJSONSource
+    if (!showTraffic) {
+      src.setData(EMPTY)
+      setZoomedOut(false)
+      return
+    }
+    let alive = true
+    const load = () => {
+      if (m.getZoom() < TRAFFIC_MIN_ZOOM) {
+        setZoomedOut(true)
+        return src.setData(EMPTY)
+      }
+      setZoomedOut(false)
+      const b = m.getBounds()
+      getHeatmap([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()])
+        .then((h) => {
+          if (alive) src.setData({
+            type: 'FeatureCollection',
+            features: h.segments.map((s) => ({ type: 'Feature', properties: { level: s.level }, geometry: { type: 'LineString', coordinates: lonLat(s.coords) } })),
+          })
+        })
+        .catch(() => {}) // keep the last layer; the job card already badges data problems
+    }
+    load()
+    m.on('moveend', load)
+    const t = setInterval(load, 60_000)
+    return () => {
+      alive = false
+      m.off('moveend', load)
+      clearInterval(t)
+    }
+  }, [ready, showTraffic])
+
+  return (
+    <div className="absolute inset-0">
+      <div ref={box} className="size-full" />
+      {zoomedOut && (
+        <p className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs text-zinc-600 shadow">
+          Zoom in to see traffic
+        </p>
+      )}
+      {createPortal(
+        <div className="relative size-24" style={{ '--foreground': '#3b82f6' } as CSSProperties}>
+          <Ripple mainCircleSize={30} numCircles={2} className="mask-none" />
+          <div className="absolute top-1/2 left-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-[3px] border-white bg-blue-600 text-white shadow-lg">
+            <Navigation className="size-4" style={{ transform: `rotate(${fix?.heading ?? 0}deg)` }} fill="currentColor" aria-label="Your vehicle" />
+          </div>
+        </div>,
+        meEl,
+      )}
+      {createPortal(<MapPin className="size-9 fill-red-500 text-white drop-shadow" aria-label="Destination" />, destEl)}
+    </div>
+  )
+}

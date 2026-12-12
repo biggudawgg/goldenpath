@@ -44,6 +44,11 @@ def observations(since: str | None = None):
     return {"generated_at": now, "source": "mock", "observations": obs}
 
 
+@app.post("/api/traffic/watch")
+def watch(body: dict):
+    return {"ok": True}  # mock buses ignore watched routes
+
+
 @app.get("/api/weather/current")
 def weather():
     return {"timestamp": _now(), "rain_mm_h": float(os.environ.get("MOCK_RAIN_MM_H", "0.0")),

@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 import numpy as np
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,28 +17,21 @@ from goldenpath import graph as gp
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-# route_ids are approximate BMTC route numbers; polylines are rough waypoints, not surveyed geometry.
+# Polylines are rough waypoints, not surveyed geometry. Buses are assigned to a corridor by position, never by route number.
 CORRIDORS = [
     {"corridor_id": "orr-sb-kr", "name": "Outer Ring Road (Silk Board - KR Puram)",
-     "route_ids": ["500K", "500KA", "500D"],
      "polyline": [[12.9177, 77.6238], [12.9260, 77.6760], [12.9560, 77.7010], [13.0010, 77.6960]]},
     {"corridor_id": "hosur", "name": "Hosur Road (Dairy Circle - Electronic City)",
-     "route_ids": ["356", "356C", "335E"],
      "polyline": [[12.9387, 77.6000], [12.9226, 77.6190], [12.9177, 77.6238], [12.9055, 77.6247], [12.8456, 77.6603]]},
     {"corridor_id": "bellary", "name": "Bellary Road (Mekhri Circle - Yelahanka)",
-     "route_ids": ["298", "298A", "KIAS-6"],
      "polyline": [[13.0147, 77.5800], [13.0358, 77.5970], [13.0700, 77.5950], [13.1007, 77.5963]]},
     {"corridor_id": "mysore", "name": "Mysore Road (Majestic - Kengeri)",
-     "route_ids": ["226", "226C", "G-1"],
      "polyline": [[12.9770, 77.5720], [12.9560, 77.5470], [12.9420, 77.5290], [12.9170, 77.4830]]},
     {"corridor_id": "old-airport", "name": "Old Airport Road (Trinity - Marathahalli)",
-     "route_ids": ["G-2", "333", "500A"],
      "polyline": [[12.9733, 77.6200], [12.9606, 77.6380], [12.9580, 77.6650], [12.9560, 77.7010]]},
     {"corridor_id": "tumkur", "name": "Tumkur Road (Yeshwanthpur - Nelamangala)",
-     "route_ids": ["258", "258A", "G-8"],
      "polyline": [[13.0230, 77.5500], [13.0420, 77.5190], [13.0510, 77.5110], [13.0990, 77.4400]]},
     {"corridor_id": "bannerghatta", "name": "Bannerghatta Road (Dairy Circle - Gottigere)",
-     "route_ids": ["365", "365A", "G-5"],
      "polyline": [[12.9387, 77.6000], [12.9178, 77.5995], [12.8960, 77.5990], [12.8570, 77.5780]]},
 ]
 
@@ -81,10 +75,7 @@ def get_graph():
     return _G
 
 
-def corridor_of(route_id, lat, lon):
-    for c in CORRIDORS:
-        if route_id in c["route_ids"]:
-            return c["corridor_id"]
+def corridor_of(lat, lon):
     px, py = _xy(lat, lon)
     for cid, M in _CORR_M.items():
         if _near(M, px, py)[1] <= 300:
@@ -122,7 +113,7 @@ def process_traffic(s: Session, since_minutes: int = 30) -> int:
             g = agg[(_seg_ids[i], _bucket(b.timestamp))]
             g["v"].append(kph)
             g["src"].add(b.source)
-            g["corr"] = g["corr"] or corridor_of(b.route_id, (a.lat + b.lat) / 2, (a.lon + b.lon) / 2)
+            g["corr"] = g["corr"] or corridor_of((a.lat + b.lat) / 2, (a.lon + b.lon) / 2)
         for (sid, ts), g in agg.items():
             row = s.scalar(select(SegmentSpeed).where(SegmentSpeed.segment_id == sid, SegmentSpeed.timestamp == ts)) \
                 or SegmentSpeed(segment_id=sid, timestamp=ts)
@@ -139,6 +130,56 @@ def process_traffic(s: Session, since_minutes: int = 30) -> int:
         db.mark_source(s, "traffic_processing", False, error=str(e))
         s.commit()
         return 0
+
+
+WATCH_EVERY_M = 2500  # < 2x bmtc.NEARBY_RADIUS_M, so every point of a watched route is inside some query circle
+WATCH_TTL = timedelta(minutes=10)
+MAX_WATCHED, MAX_WATCH_POINTS = 10, 20
+# route_id -> (sample points, expires_at). shortcut: in-process only, so one backend worker; move to the DB for several
+WATCHED: dict[str, tuple[list, datetime]] = {}
+
+
+def _sample(coords, every_m):
+    """Polyline vertices roughly every `every_m` metres, plus both ends."""
+    out, run = [coords[0]], 0.0
+    for a, b in zip(coords, coords[1:]):
+        run += float(gp._hav(a[0], a[1], b[0], b[1]))
+        if run >= every_m:
+            out.append(b)
+            run = 0.0
+    if out[-1] != coords[-1]:
+        out.append(coords[-1])
+    return [tuple(p) for p in out]
+
+
+def watched_points():
+    """Sample points of every unexpired watched route; drops expired ones."""
+    now = utcnow()
+    for k, (_, exp) in list(WATCHED.items()):
+        if exp <= now:
+            WATCHED.pop(k, None)
+    return [p for pts, _ in list(WATCHED.values()) for p in pts]
+
+
+class WatchBody(BaseModel):
+    route_id: str = Field(min_length=1, max_length=64)
+    coords: list[tuple[float, float]] = Field(min_length=2, max_length=20000)
+
+
+@router.post("/api/traffic/watch")
+def watch(b: WatchBody):
+    """An emergency route: the BMTC collector also looks for buses along it until it expires. Re-post to extend."""
+    if any(abs(la - config.CITY_LAT) > 0.5 or abs(lo - config.CITY_LON) > 0.5 for la, lo in b.coords):
+        raise HTTPException(422, "coords must be in Bengaluru")
+    pts = _sample(b.coords, WATCH_EVERY_M)
+    if len(pts) > MAX_WATCH_POINTS:
+        raise HTTPException(422, "route too long to watch")
+    watched_points()
+    if b.route_id not in WATCHED and len(WATCHED) >= MAX_WATCHED:
+        raise HTTPException(429, "Too many watched routes")
+    exp = utcnow() + WATCH_TTL
+    WATCHED[b.route_id] = (pts, exp)
+    return {"ok": True, "points": len(pts), "expires_at": _iso(exp)}
 
 
 @router.get("/api/traffic/observations")
@@ -160,7 +201,7 @@ def corridors(s: Session = Depends(get_db)):
     recent = s.scalars(select(BusObservation).where(BusObservation.timestamp >= now - timedelta(minutes=15))).all()
     buses = defaultdict(set)
     for o in recent:
-        cid = corridor_of(o.route_id, o.lat, o.lon)
+        cid = corridor_of(o.lat, o.lon)
         if cid:
             buses[cid].add(o.bus_id)
     out = []

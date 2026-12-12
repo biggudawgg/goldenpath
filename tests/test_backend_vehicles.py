@@ -134,3 +134,32 @@ def test_sharing_off():
     v = veh(d)["AMB-01"]
     assert v["status"] == "offline" and not v["sharing"] and not v["stale"]
     assert client.post("/api/vehicles/AMB-02/sharing", json={"sharing": False}, headers=r).status_code == 403
+
+
+def test_assignment_flow():
+    r, d = hdr("r1"), hdr("d")
+    job = {"destination": [12.9293, 77.6182], "label": "St John's Hospital"}
+    assert client.post("/api/vehicles/AMB-01/assignment", json=job, headers=r).status_code == 403  # crew can't assign
+    assert client.post("/api/vehicles/NOPE/assignment", json=job, headers=d).status_code == 404
+    assert client.post("/api/vehicles/AMB-01/assignment", json={**job, "destination": [200, 0]}, headers=d).status_code == 422
+    assert client.get("/api/vehicles/AMB-01/assignment", headers=r).json() == {"assignment": None}
+    assert client.post("/api/vehicles/AMB-01/assignment", json={**job, "label": "old"}, headers=d).status_code == 200
+    assert client.post("/api/vehicles/AMB-01/assignment", json=job, headers=d).status_code == 200
+    a = client.get("/api/vehicles/AMB-01/assignment", headers=r).json()["assignment"]
+    assert a["label"] == "St John's Hospital" and a["destination"] == [12.9293, 77.6182]  # newest replaces old
+    assert client.get("/api/vehicles/AMB-02/assignment", headers=r).status_code == 403
+    assert client.get("/api/vehicles/AMB-01/assignment", headers=d).json()["assignment"]["label"] == a["label"]
+    assert client.post("/api/vehicles/AMB-01/assignment/clear", headers=r).status_code == 200
+    assert client.get("/api/vehicles/AMB-01/assignment", headers=r).json() == {"assignment": None}
+
+
+def test_messages():
+    r, d = hdr("r1"), hdr("d")
+    assert client.post("/api/vehicles/AMB-01/messages", json={"body": "   "}, headers=d).status_code == 422
+    assert client.post("/api/vehicles/AMB-01/messages", json={"body": "Go to St John's"}, headers=d).status_code == 200
+    first = client.post("/api/vehicles/AMB-01/messages", json={"body": "On my way"}, headers=r).json()["id"]
+    assert client.post("/api/vehicles/AMB-02/messages", json={"body": "hi"}, headers=r).status_code == 403
+    msgs = client.get("/api/vehicles/AMB-01/messages", headers=r).json()["messages"]
+    assert [(m["from"], m["body"]) for m in msgs] == [("d", "Go to St John's"), ("r1", "On my way")]
+    assert client.get("/api/vehicles/AMB-01/messages", params={"since_id": first}, headers=d).json()["messages"] == []
+    assert client.get("/api/vehicles/AMB-01/messages").status_code == 401

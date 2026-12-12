@@ -34,6 +34,7 @@ def test_heatmap_all_horizons(api):
         assert r["segments"] and r["data_source"] == "simulated" and r["stale"] is False
         assert {s["level"] for s in r["segments"]} <= {"green", "yellow", "orange", "red", "grey"}
     assert api.get("/v1/heatmap", params={"horizon_min": 7}).status_code == 422
+    assert api.get("/v1/heatmap", params={"bbox": "a,b,c,d"}).status_code == 422
 
 
 def _corners(api):
@@ -52,7 +53,24 @@ def test_route_and_reevaluate(api):
     assert r["time_saved_s"] >= 0
     again = api.get(f"/v1/route/{r['route_request_id']}").json()
     assert "changed" in again and again["best"]["eta_s"] > 0
+    closer = api.get(f"/v1/route/{r['route_request_id']}", params={"from_lat": d[0], "from_lon": d[1]}).json()
+    assert closer["best"]["eta_s"] < best["eta_s"]  # re-planned from the vehicle's new position, at the destination
+    assert closer["changed"] is False  # moving along the route is not a route change
+    assert service._same_road(["a", "b", "c"], ["x", "c"]) and not service._same_road(["a", "b", "c"], ["x", "d"])
+    assert api.get(f"/v1/route/{r['route_request_id']}", params={"from_lat": d[0]}).status_code == 422
     assert api.get("/v1/route/nope").status_code == 404
+
+
+def test_route_registers_watch_with_backend(api, monkeypatch):
+    sent = []
+    monkeypatch.setattr(sources, "BACKEND", "http://mock")
+    monkeypatch.setattr(sources, "watch_route", lambda rid, coords: sent.append((rid, coords)))
+    o, d = _corners(api)
+    r = api.post("/v1/route", json={"origin": o, "destination": d}).json()
+    api.get(f"/v1/route/{r['route_request_id']}")  # re-check extends the watch
+    assert [x[0] for x in sent] == [r["route_request_id"]] * 2 and sent[0][1] == r["best"]["coords"]
+    monkeypatch.setattr(sources, "watch_route", lambda *a: 1 / 0)  # backend refusing must not break routing
+    assert api.post("/v1/route", json={"origin": o, "destination": d}).status_code == 200
 
 
 def test_short_backend_history_falls_back_to_simulated(monkeypatch):

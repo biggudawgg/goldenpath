@@ -57,10 +57,13 @@ def _score(G, edges, speed_fn, rain):
 
 def reference_route(G, o, d, speed_fn, rain_mm_h=0):
     edges = _path(G, o, d, lambda e: e["length"])
-    return _score(G, edges, speed_fn, rain_mm_h)[0] if edges else None
+    return _score(G, edges, speed_fn, rain_mm_h)[0] if edges is not None else None
 
 
 def find_routes(G, origin_node, dest_node, speed_fn, k=3, avoid_flood=True, rain_mm_h=0):
+    if origin_node == dest_node:  # vehicle is at the destination: one empty route, not k duplicates
+        r, _ = _score(G, [], speed_fn, 0)
+        return [{**r, "extra_time_s": 0.0, "reasons": ["Already at the destination"]}]
     flood = avoid_flood and rain_mm_h >= FLOOD_RAIN_MM_H
     pen: dict[str, float] = {}
 

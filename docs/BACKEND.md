@@ -23,6 +23,8 @@ Defined in `backend/db.py`. Datetimes are UTC.
 - `sessions`: id PK; token_hash (unique, sha256 of the bearer token), user_id (FK users, indexed), expires_at.
 - `vehicles`: vehicle_id PK; type, registration, status, sharing, lat, lon, heading, speed_kph, accuracy_m, updated_at.
 - `location_updates`: id PK; vehicle_id (FK, indexed), user_id (FK), lat, lon, accuracy_m, heading, speed_kph, timestamp (device time, indexed), received_at.
+- `assignments`: id PK; vehicle_id (FK, indexed), dest_lat, dest_lon, label, note, created_by (FK users), created_at, cleared_at (null = active).
+- `messages`: id PK; vehicle_id (FK, indexed), sender_user_id (FK users), body (≤500), created_at.
 - `source_status`: name PK (`bmtc|weather|traffic_processing`); last_attempt, last_success, last_error, records_last_run, mode.
 
 There are no migrations. `init_db()` runs `create_all` at startup, which creates missing tables and never alters existing ones.
@@ -31,11 +33,12 @@ There are no migrations. `init_db()` runs `create_all` at startup, which creates
 
 Full request and response shapes are in CONTRACTS.md.
 
-- §1, unauthenticated, for the prediction service: `GET /api/traffic/observations`, `GET /api/weather/current`.
+- §1, unauthenticated, for the prediction service: `GET /api/traffic/observations`, `GET /api/weather/current`, `POST /api/traffic/watch` (emergency route to look for buses along; held in memory for 10 minutes, so run one backend worker).
 - §1, dispatcher or admin: `GET /api/vehicles`.
 - §1, responder bound to the vehicle: `POST /api/vehicles/{vehicle_id}/location`.
 - §5 auth: `POST /api/auth/login`, `POST /api/auth/logout`.
 - §5 vehicles: `POST /api/vehicles/{vehicle_id}/sharing`, `GET /api/vehicles/{vehicle_id}/history`.
+- §5 jobs and messages: `POST|GET /api/vehicles/{vehicle_id}/assignment`, `POST .../assignment/clear`, `GET|POST /api/vehicles/{vehicle_id}/messages`. Until a dispatcher dashboard exists, dispatchers use these from Swagger at `http://localhost:8000/docs` (Authorize with the dispatcher's bearer token).
 - §5 extras: `GET /api/traffic/corridors`, `GET /api/weather/forecast`.
 - §5 status: `GET /api/health`, `GET /api/status`.
 
@@ -102,7 +105,8 @@ Browsers allow geolocation only on HTTPS or `localhost`. Phones on the demo need
 
 ## Data honesty
 
-- BMTC has no official public API. The live path uses the unofficial open-bmtc spec (`BMTC_BASE_URL`). In our test environment that endpoint was unreachable (TLS handshake timeout), and it has not been verified against the real server.
+- BMTC has no official public API. The live path uses the Namma BMTC 2.0 (Chalo) "buses around you" endpoint from the unofficial spec at https://nimmbus.pages.dev/: set `BMTC_BASE_URL=https://geoquery.zophop.com`. Each poll asks for buses within 2 km of every corridor waypoint and of points every 2.5 km along each watched emergency route. Buses are identified by their fleet number (`_vehicleId`); route numbers are stored for reference only and never used to place a bus. The endpoint answers without auth, but at the time of testing (night) it returned no buses, so the bus fields have not been checked against a live response.
+- When the live feed fails or returns no buses at all, the collector falls back to mock buses and labels them `mock`.
 - By default buses are MOCK (simulated). Every traffic response carries `source: "mock"` when any row is simulated, and the prediction service then reports `data_source: "simulated"`.
 - Weather is real Open-Meteo data. When Open-Meteo fails, the backend falls back to mock data and labels it `mock`.
 

@@ -1,14 +1,14 @@
 """Vehicle list, responder location uploads, sharing toggle, history."""
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import select
 
 from backend import config
-from backend.auth import require_role
-from backend.db import LocationUpdate, Vehicle, get_db, utcnow
+from backend.auth import current_user, require_role
+from backend.db import Assignment, LocationUpdate, Message, User, Vehicle, get_db, utcnow
 
 router = APIRouter()
 _iso = lambda d: d.isoformat() if d else None
@@ -105,3 +105,77 @@ def history(vehicle_id: str, since: datetime | None = None, limit: int = Query(5
     return {"vehicle_id": vehicle_id, "points": [
         {"lat": r.lat, "lon": r.lon, "timestamp": _iso(r.timestamp), "speed_kph": r.speed_kph,
          "heading": r.heading, "accuracy_m": r.accuracy_m} for r in rows]}
+
+
+def _crew_or_dispatch(vehicle_id, user, db):
+    """The responder bound to this vehicle, or any dispatcher/admin."""
+    if not db.get(Vehicle, vehicle_id):
+        raise HTTPException(404, "Unknown vehicle")
+    if user.role == "responder" and user.vehicle_id != vehicle_id:
+        raise HTTPException(403, "Not your vehicle")
+
+
+def _active(db, vehicle_id):
+    return db.scalar(select(Assignment).where(Assignment.vehicle_id == vehicle_id, Assignment.cleared_at.is_(None))
+                     .order_by(Assignment.created_at.desc()))
+
+
+class AssignmentBody(BaseModel):
+    destination: tuple[Annotated[float, Field(ge=-90, le=90)], Annotated[float, Field(ge=-180, le=180)]]
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
+@router.post("/api/vehicles/{vehicle_id}/assignment")
+def assign(vehicle_id: str, b: AssignmentBody, user=Depends(require_role("dispatcher", "admin")), db=Depends(get_db)):
+    if not db.get(Vehicle, vehicle_id):
+        raise HTTPException(404, "Unknown vehicle")
+    now = utcnow()
+    for a in db.scalars(select(Assignment).where(Assignment.vehicle_id == vehicle_id, Assignment.cleared_at.is_(None))):
+        a.cleared_at = now  # one active job per vehicle
+    a = Assignment(vehicle_id=vehicle_id, dest_lat=b.destination[0], dest_lon=b.destination[1],
+                   label=b.label, note=b.note or None, created_by=user.id, created_at=now)
+    db.add(a)
+    db.commit()
+    return {"ok": True, "assignment_id": a.id}
+
+
+@router.get("/api/vehicles/{vehicle_id}/assignment")
+def get_assignment(vehicle_id: str, user=Depends(current_user), db=Depends(get_db)):
+    _crew_or_dispatch(vehicle_id, user, db)
+    a = _active(db, vehicle_id)
+    return {"assignment": a and {"assignment_id": a.id, "destination": [a.dest_lat, a.dest_lon], "label": a.label,
+                                  "note": a.note, "created_at": _iso(a.created_at)}}
+
+
+@router.post("/api/vehicles/{vehicle_id}/assignment/clear")
+def clear_assignment(vehicle_id: str, user=Depends(current_user), db=Depends(get_db)):
+    _crew_or_dispatch(vehicle_id, user, db)
+    a = _active(db, vehicle_id)
+    if a:
+        a.cleared_at = utcnow()
+        db.commit()
+    return {"ok": True}
+
+
+class MessageBody(BaseModel):
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+@router.get("/api/vehicles/{vehicle_id}/messages")
+def list_messages(vehicle_id: str, since_id: int = Query(0, ge=0), user=Depends(current_user), db=Depends(get_db)):
+    _crew_or_dispatch(vehicle_id, user, db)
+    rows = db.execute(select(Message, User.username, User.role).join(User, User.id == Message.sender_user_id)
+                      .where(Message.vehicle_id == vehicle_id, Message.id > since_id)
+                      .order_by(Message.id.desc()).limit(100)).all()[::-1]  # newest 100, oldest first
+    return {"vehicle_id": vehicle_id, "messages": [
+        {"id": m.id, "from": name, "role": role, "body": m.body, "created_at": _iso(m.created_at)} for m, name, role in rows]}
+
+
+@router.post("/api/vehicles/{vehicle_id}/messages")
+def send_message(vehicle_id: str, b: MessageBody, user=Depends(current_user), db=Depends(get_db)):
+    _crew_or_dispatch(vehicle_id, user, db)
+    m = Message(vehicle_id=vehicle_id, sender_user_id=user.id, body=b.body)
+    db.add(m)
+    db.commit()
+    return {"ok": True, "id": m.id}

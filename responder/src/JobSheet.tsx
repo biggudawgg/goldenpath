@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react'
+import { Calendar, Clock, Crosshair, MapPin, Route as RouteIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { BlurFade } from '@/components/ui/blur-fade'
+import { BorderBeam } from '@/components/ui/border-beam'
+import { Drawer, DrawerDescription, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from '@/components/ui/drawer'
+import { NumberTicker } from '@/components/ui/number-ticker'
+import Stepper, { Step } from '@/components/Stepper'
+import type { Assignment, RouteResponse, VehicleStatus } from './api'
+import type { Fix } from './track'
+
+type Props = {
+  assignment: Assignment | null
+  route: RouteResponse | null
+  routeError: string | null
+  routeVersion: number
+  status: VehicleStatus
+  fix: Fix | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/** Contract rule: badge anything that isn't fresh live data. */
+export function DataBadge({ route }: { route: RouteResponse }) {
+  if (route.data_source === 'live' && !route.stale) return <Badge variant="success">Live traffic</Badge>
+  return <Badge variant="warning">{route.stale ? 'Stale traffic data' : `${route.data_source[0].toUpperCase()}${route.data_source.slice(1)} traffic`}</Badge>
+}
+
+function useNow(everyMs: number) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), everyMs)
+    return () => clearInterval(t)
+  }, [everyMs])
+  return now
+}
+
+export function JobSheet({ assignment, route, routeError, routeVersion, status, fix, open, onOpenChange }: Props) {
+  const now = useNow(30_000)
+  const step = !assignment ? 1 : status === 'en_route' ? 2 : 1
+
+  if (!assignment) {
+    return (
+      <section className="rounded-2xl bg-white p-4 shadow-lg" aria-label="Current position">
+        <div className="flex items-center gap-3">
+          <span className="grid size-9 place-items-center rounded-full bg-blue-50 text-blue-600"><MapPin className="size-5" aria-hidden /></span>
+          <div>
+            <p className="font-semibold">No active job</p>
+            <p className="flex items-center gap-3 text-xs text-zinc-500">
+              <span className="flex items-center gap-1"><Calendar className="size-3.5" aria-hidden />{now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' })}</span>
+              <span className="flex items-center gap-1"><Clock className="size-3.5" aria-hidden />{now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
+            </p>
+          </div>
+        </div>
+        <p className="mt-3 flex items-center gap-1.5 border-t border-dashed pt-2 text-xs text-zinc-500">
+          <Crosshair className="size-3.5" aria-hidden />
+          Coordinates: <span className="text-blue-600">{fix ? `${fix.lat.toFixed(5)}, ${fix.lon.toFixed(5)}` : 'waiting for GPS…'}</span>
+        </p>
+      </section>
+    )
+  }
+
+  const best = route?.best
+  return (
+    <>
+      <BlurFade key={routeVersion} duration={0.3}>
+        <button
+          type="button"
+          onClick={() => onOpenChange(true)}
+          className="relative w-full overflow-hidden rounded-2xl bg-white p-4 text-left shadow-lg"
+          aria-label={`Job: ${assignment.label}. Open details`}
+        >
+          <BorderBeam size={80} duration={6} colorFrom="#ef4444" colorTo="#3b82f6" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium tracking-wide text-red-600 uppercase">Active job</p>
+              <p className="truncate font-semibold">{assignment.label}</p>
+            </div>
+            {route && <DataBadge route={route} />}
+          </div>
+          <div className="mt-3 flex items-end gap-6">
+            <div>
+              <p className="text-xs text-zinc-500">ETA</p>
+              <p className="text-2xl font-semibold tabular-nums">
+                {best ? <NumberTicker value={Math.max(1, Math.round(best.eta_s / 60))} /> : '–'} <span className="text-sm font-normal text-zinc-500">min</span>
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500">Distance</p>
+              <p className="text-2xl font-semibold tabular-nums">
+                {best ? <NumberTicker value={best.distance_m / 1000} decimalPlaces={1} /> : '–'} <span className="text-sm font-normal text-zinc-500">km</span>
+              </p>
+            </div>
+          </div>
+          {routeError && <p role="alert" className="mt-2 text-xs text-red-600">{routeError}</p>}
+        </button>
+      </BlurFade>
+
+      <Drawer open={open} onOpenChange={onOpenChange}>
+        <DrawerPopup showBar>
+          <DrawerHeader>
+            <DrawerTitle>{assignment.label}</DrawerTitle>
+            <DrawerDescription>
+              Assigned {new Date(assignment.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} ·{' '}
+              {assignment.destination[0].toFixed(5)}, {assignment.destination[1].toFixed(5)}
+            </DrawerDescription>
+          </DrawerHeader>
+          <DrawerPanel className="space-y-4">
+            <Stepper step={step} showFooter={false} disableStepIndicators indicator="dots" transition="fade" theme="light" frame={false} width="100%">
+              <Step title="Assigned" description="Hold the red button to start" />
+              <Step title="En route" description="Hold the red button when you arrive" />
+            </Stepper>
+            {assignment.note && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{assignment.note}</p>}
+            {route && best && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DataBadge route={route} />
+                  {route.time_saved_s >= 60 && <Badge variant="info">Saves {Math.round(route.time_saved_s / 60)} min vs shortest road</Badge>}
+                  {route.alternatives.length > 0 && <Badge variant="outline">{route.alternatives.length} alternative{route.alternatives.length > 1 ? 's' : ''} on map</Badge>}
+                </div>
+                <ul className="space-y-1.5">
+                  {best.reasons.map((r) => (
+                    <li key={r} className="flex gap-2 text-sm text-zinc-700"><RouteIcon className="mt-0.5 size-4 shrink-0 text-blue-600" aria-hidden />{r}</li>
+                  ))}
+                </ul>
+                <p className="text-xs text-zinc-500">Updated {new Date(route.generated_at).toLocaleTimeString()} · re-checked every 30 s from your position</p>
+              </div>
+            )}
+          </DrawerPanel>
+        </DrawerPopup>
+      </Drawer>
+    </>
+  )
+}

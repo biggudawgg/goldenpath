@@ -132,7 +132,10 @@ def _in_bbox(coords, bbox):
 def heatmap(horizon_min: int = Query(0), bbox: str | None = None):
     if horizon_min not in HORIZONS:
         raise HTTPException(422, f"horizon_min must be one of {HORIZONS}")
-    box = [float(x) for x in bbox.split(",")] if bbox else None
+    try:
+        box = [float(x) for x in bbox.split(",")] if bbox else None
+    except ValueError:
+        box = []
     if box is not None and len(box) != 4:
         raise HTTPException(422, "bbox must be s,w,n,e")
     p, ts = S["preds"][horizon_min], (S["last_update"] + timedelta(minutes=horizon_min)).isoformat()
@@ -178,22 +181,43 @@ def _solve(rid, req: RouteRequest):
             "time_saved_s": max(0.0, ref["eta_s"] - routes[0]["eta_s"])}
 
 
+def _watch(rid, best):
+    """Live buses along the route feed its segments' speeds; routing still works if the backend refuses."""
+    if sources.live_enabled():
+        try:
+            sources.watch_route(rid, best["coords"])
+        except Exception as e:
+            log.warning("route watch failed for %s: %s", rid, e)
+
+
 @app.post("/v1/route")
 def route(req: RouteRequest):
     rid = "r_" + uuid.uuid4().hex[:8]
     out = _solve(rid, req)
     S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
+    _watch(rid, out["best"])
     return out
 
 
+def _same_road(prev, new):
+    """True if `new` is the rest of `prev`: the vehicle moved along it. Its first segment may differ after re-snapping."""
+    tail = new[1:]
+    return len(tail) <= len(prev) and prev[len(prev) - len(tail):] == tail
+
+
 @app.get("/v1/route/{rid}")
-def reroute(rid: str):
+def reroute(rid: str, from_lat: float | None = Query(None, ge=-90, le=90), from_lon: float | None = Query(None, ge=-180, le=180)):
     if rid not in S["routes"]:
         raise HTTPException(404, "Unknown route_request_id")
     req, prev_segs, prev_id = S["routes"][rid]
+    if (from_lat is None) != (from_lon is None):
+        raise HTTPException(422, "from_lat and from_lon go together")
+    if from_lat is not None:  # the vehicle moved: re-plan from where it is now
+        req = req.model_copy(update={"origin": (from_lat, from_lon)})
     out = _solve(rid, req)
     S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
-    return {**out, "changed": out["best"]["segment_ids"] != prev_segs, "previous_best_route_id": prev_id}
+    _watch(rid, out["best"])
+    return {**out, "changed": not _same_road(prev_segs, out["best"]["segment_ids"]), "previous_best_route_id": prev_id}
 
 
 @app.get("/v1/model/metrics")

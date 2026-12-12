@@ -28,6 +28,11 @@ def fetch_weather() -> dict:
     return _get("/api/weather/current")
 
 
+def watch_route(route_id: str, coords) -> None:
+    """Ask the backend to look for BMTC buses along this route (CONTRACTS §1)."""
+    httpx.post(f"{BACKEND}/api/traffic/watch", json={"route_id": route_id, "coords": coords}, timeout=3).raise_for_status()
+
+
 def live_enabled() -> bool:
     return bool(BACKEND)
 

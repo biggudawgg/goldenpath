@@ -65,4 +65,6 @@ def test_flood_unavoidable_warns():
 def test_unreachable_and_reference():
     G = _fx(); G.add_node("Z", y=0, x=0)
     assert find_routes(G, "A", "Z", free) == []
+    here = find_routes(G, "A", "A", free)
+    assert len(here) == 1 and here[0]["eta_s"] == 0 and reference_route(G, "A", "A", free)["distance_m"] == 0
     assert reference_route(G, "A", "D", free)["segment_ids"] == ["AB", "BD"]
