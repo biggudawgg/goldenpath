@@ -41,10 +41,10 @@ def refresh():
     if sources.live_enabled():
         try:
             recent = sources.fetch_observations(now - timedelta(minutes=60))
+            data_source = "simulated" if recent.attrs.get("source") == "mock" else "live"
             # backend stamps after our `now` (and clocks skew); predict() drops "future" rows, so clip
             recent["timestamp"] = recent["timestamp"].clip(upper=now)
             weather = sources.fetch_weather()
-            data_source = "live"
         except Exception as e:  # backend down: keep serving, but say so
             log.warning("backend fetch failed: %s", e)
             recent, weather, data_source = sources_empty(), S.get("weather", {"rain_mm_h": 0.0}), "historical"

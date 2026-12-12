@@ -17,9 +17,10 @@ def _get(path, **params):
 
 def fetch_observations(since: datetime) -> pd.DataFrame:
     """Live BMTC-derived segment speeds since `since`. Raises if the backend is unreachable."""
-    rows = _get("/api/traffic/observations", since=since.isoformat())["observations"]
-    df = pd.DataFrame(rows, columns=OBS_COLS)
+    body = _get("/api/traffic/observations", since=since.isoformat())
+    df = pd.DataFrame(body["observations"], columns=OBS_COLS)
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df.attrs["source"] = body.get("source", "live")  # "mock" when the backend fed simulated buses
     return df
 
 

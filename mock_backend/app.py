@@ -41,7 +41,7 @@ def observations(since: str | None = None):
          "n_samples": random.randint(1, 5)}
         for s in _load_segments() if random.random() < 0.3
     ]
-    return {"generated_at": now, "observations": obs}
+    return {"generated_at": now, "source": "mock", "observations": obs}
 
 
 @app.get("/api/weather/current")

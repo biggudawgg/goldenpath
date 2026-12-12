@@ -42,6 +42,18 @@ $env:GP_BACKEND_URL="http://localhost:8000"
 
 Start order does not matter. With no usable backend history at startup, the model trains on simulated history (`/v1/model/metrics` says so). The service pulls live traffic every 60 s once the backend answers, and responses then say `data_source: "live"`.
 
+## Backend (Person 1)
+
+The backend (`backend/`) collects BMTC bus positions and weather, stores them, and serves the API in CONTRACTS.md §1 and §5. Full details: [docs/BACKEND.md](docs/BACKEND.md).
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m backend.seed --demo
+.venv\Scripts\python.exe -m uvicorn backend.app:app --port 8000
+```
+
+`--demo` prints the generated passwords once. Store them. The `requirements.txt` file now includes `sqlalchemy`, which the backend requires.
+
 Environment variables:
 
 - `GP_BACKEND_URL` - Person 1 backend base URL. Unset means the simulated feed.
@@ -96,7 +108,8 @@ The tests run offline on a synthetic graph.
 
 ## Not yet done
 
-- Real Person 1 backend (only the mock exists)
+- Live BMTC feed unverified (endpoint unreachable from test machine)
+- Login rate limiting
 - Person 3 dashboard and responder page
 - GNN model (a graph-aware gradient boosting model is used instead)
 - Auth on the prediction service

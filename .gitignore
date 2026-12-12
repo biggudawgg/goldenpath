@@ -5,3 +5,4 @@ data/*.graphml
 data/*.pkl
 .pytest_cache/
 cache/
+data/*.db
