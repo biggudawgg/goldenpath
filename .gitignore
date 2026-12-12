@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+data/*.graphml
+data/*.pkl
+.pytest_cache/
+cache/

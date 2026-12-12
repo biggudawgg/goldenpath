@@ -1,0 +1,39 @@
+"""Inputs from Person 1's backend (docs/CONTRACTS.md §1). Without GP_BACKEND_URL everything is simulated and labelled so."""
+import os
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pandas as pd
+
+BACKEND = os.environ.get("GP_BACKEND_URL", "").rstrip("/")
+OBS_COLS = ["segment_id", "timestamp", "speed_kph", "n_samples"]
+
+
+def _get(path, **params):
+    r = httpx.get(f"{BACKEND}{path}", params=params, timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+def fetch_observations(since: datetime) -> pd.DataFrame:
+    """Live BMTC-derived segment speeds since `since`. Raises if the backend is unreachable."""
+    rows = _get("/api/traffic/observations", since=since.isoformat())["observations"]
+    df = pd.DataFrame(rows, columns=OBS_COLS)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    return df
+
+
+def fetch_weather() -> dict:
+    return _get("/api/weather/current")
+
+
+def live_enabled() -> bool:
+    return bool(BACKEND)
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def history_window(days=14):
+    return now() - timedelta(days=days)

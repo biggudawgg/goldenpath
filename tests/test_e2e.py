@@ -1,0 +1,94 @@
+"""End-to-end: Person 1 backend (mock) -> prediction/routing service -> the JSON the dashboard consumes.
+Offline: synthetic graph, no network."""
+import os
+
+os.environ["GP_OFFLINE"] = "1"
+
+import pytest
+from fastapi.testclient import TestClient
+
+from goldenpath import service, sources
+from mock_backend import app as mock
+
+
+@pytest.fixture(scope="module")
+def api():
+    from goldenpath import graph
+    real_build = graph.build_graph
+    graph.build_graph = lambda **kw: graph.synthetic_graph()  # ignore any cached OSM graph: fast, deterministic
+    with TestClient(service.app) as c:
+        graph.build_graph = real_build
+        yield c
+
+
+def test_health_and_metrics(api):
+    h = api.get("/v1/health").json()
+    assert h["graph_source"] == "synthetic" and h["edges"] > 0 and h["data_source"] == "simulated"
+    m = api.get("/v1/model/metrics").json()
+    assert m["data_source"] == "simulated" and m["model"]["mae_kph"] >= 0
+
+
+def test_heatmap_all_horizons(api):
+    for hz in service.HORIZONS:
+        r = api.get("/v1/heatmap", params={"horizon_min": hz}).json()
+        assert r["segments"] and r["data_source"] == "simulated" and r["stale"] is False
+        assert {s["level"] for s in r["segments"]} <= {"green", "yellow", "orange", "red", "grey"}
+    assert api.get("/v1/heatmap", params={"horizon_min": 7}).status_code == 422
+
+
+def _corners(api):
+    nodes = service.S["G"].nodes(data=True)
+    lats = sorted(d["y"] for _, d in nodes)
+    lons = sorted(d["x"] for _, d in nodes)
+    return [lats[0], lons[0]], [lats[-1], lons[-1]]
+
+
+def test_route_and_reevaluate(api):
+    o, d = _corners(api)
+    r = api.post("/v1/route", json={"origin": o, "destination": d, "alternatives": 3}).json()
+    best = r["best"]
+    assert best["eta_s"] > 0 and best["distance_m"] > 0 and best["coords"] and best["reasons"]
+    assert all(a["eta_s"] >= best["eta_s"] and a["extra_time_s"] >= 0 for a in r["alternatives"])
+    assert r["time_saved_s"] >= 0
+    again = api.get(f"/v1/route/{r['route_request_id']}").json()
+    assert "changed" in again and again["best"]["eta_s"] > 0
+    assert api.get("/v1/route/nope").status_code == 404
+
+
+def test_short_backend_history_falls_back_to_simulated(monkeypatch):
+    """A fresh Person 1 backend has minutes of history, not days: training must not crash."""
+    import pandas as pd
+    from goldenpath import graph
+    G = graph.synthetic_graph()
+    seg = next(iter(G.edges(data=True)))[2]["segment_id"]
+    monkeypatch.setattr(graph, "build_graph", lambda **kw: G)
+    monkeypatch.setattr(sources, "BACKEND", "http://mock")
+    monkeypatch.setattr(sources, "fetch_observations", lambda since: pd.DataFrame(
+        [{"segment_id": seg, "timestamp": sources.now(), "speed_kph": 20.0, "n_samples": 2}]))
+    monkeypatch.setattr(sources, "fetch_weather", lambda: {"rain_mm_h": 0.0})
+    service.load()
+    assert service.S["metrics"]["data_source"] == "simulated"
+
+
+def test_live_path_via_mock_backend(api, monkeypatch):
+    """Person 1 feed -> refresh -> data_source 'live'; responder GPS -> vehicles list."""
+    mc = TestClient(mock.app)
+    seg = next(iter(service.S["G"].edges(data=True)))[2]["segment_id"]
+    monkeypatch.setattr(sources, "BACKEND", "http://mock")
+    monkeypatch.setattr(sources, "_get", lambda path, **p: mc.get(path, params=p).json())
+    # feed one fresh observation through the real fetch path
+    # timestamp a little after refresh's `now`, like a real backend stamping at response time
+    monkeypatch.setattr(sources, "fetch_observations", lambda since: __import__("pandas").DataFrame(
+        [{"segment_id": seg, "timestamp": sources.now() + __import__("datetime").timedelta(seconds=2),
+          "speed_kph": 5.0, "n_samples": 4}]))
+    service.refresh()
+    assert api.get("/v1/health").json()["data_source"] == "live"
+    hm = api.get("/v1/heatmap").json()
+    assert hm["stale"] is False
+    assert next(s for s in hm["segments"] if s["segment_id"] == seg)["level"] != "grey"  # live obs actually used
+
+    tok = {"Authorization": "Bearer demo-token"}
+    assert mc.post("/api/vehicles/AMB-07/location", json={"lat": 12.97, "lon": 77.59}).status_code == 401
+    assert mc.post("/api/vehicles/AMB-07/location", json={"lat": 12.97, "lon": 77.59}, headers=tok).status_code == 200
+    v = mc.get("/api/vehicles").json()["vehicles"]
+    assert any(x["vehicle_id"] == "AMB-07" for x in v)

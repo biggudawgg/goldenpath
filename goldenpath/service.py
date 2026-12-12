@@ -1,0 +1,216 @@
+"""Prediction + routing API for the dispatcher dashboard (docs/CONTRACTS.md §2).
+
+Run: .venv\\Scripts\\python.exe -m uvicorn goldenpath.service:app --port 8001
+Env: GP_BACKEND_URL (Person 1 backend; unset = simulated feed), GP_OFFLINE=1 (synthetic graph, no OSM download).
+"""
+import asyncio
+import logging
+import os
+import uuid
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from goldenpath import graph, prediction, routing, sources
+
+log = logging.getLogger("goldenpath")
+HORIZONS = [0, 15, 30, 45, 60]
+STALE_AFTER = timedelta(minutes=15)
+REFRESH_S = 60
+
+S = {}  # process state: graph, model, latest predictions, stored route requests
+
+
+def _simulated_recent(now):
+    """Simulated 'live' feed: yesterday's same hour from simulated history, shifted to now. Labelled simulated."""
+    h = S["history"]
+    lo, hi = now - timedelta(days=1, minutes=60), now - timedelta(days=1)
+    recent = h[(h.timestamp > lo) & (h.timestamp <= hi)].copy()
+    recent["timestamp"] += timedelta(days=1)
+    rain = float(recent["rain_mm_h"].iloc[-1]) if len(recent) else 0.0
+    return recent, {"rain_mm_h": rain, "source": "simulated", "timestamp": now.isoformat()}
+
+
+def refresh():
+    """Pull fresh traffic + weather, recompute predictions for every horizon."""
+    now = sources.now()
+    if sources.live_enabled():
+        try:
+            recent = sources.fetch_observations(now - timedelta(minutes=60))
+            # backend stamps after our `now` (and clocks skew); predict() drops "future" rows, so clip
+            recent["timestamp"] = recent["timestamp"].clip(upper=now)
+            weather = sources.fetch_weather()
+            data_source = "live"
+        except Exception as e:  # backend down: keep serving, but say so
+            log.warning("backend fetch failed: %s", e)
+            recent, weather, data_source = sources_empty(), S.get("weather", {"rain_mm_h": 0.0}), "historical"
+    else:
+        recent, weather = _simulated_recent(now)
+        data_source = "simulated"
+    rain = float(weather.get("rain_mm_h") or 0.0)
+    preds = {h: S["model"].predict(S["G"], recent, now, h, rain).set_index("segment_id") for h in HORIZONS}
+    newest = recent["timestamp"].max() if len(recent) else None
+    S.update(preds=preds, weather=weather, data_source=data_source, last_update=now,
+             stale=newest is None or pd.isna(newest) or now - newest > STALE_AFTER)
+
+
+def sources_empty():
+    return pd.DataFrame(columns=sources.OBS_COLS + ["rain_mm_h"])
+
+
+def load():
+    G = graph.build_graph(offline=os.environ.get("GP_OFFLINE") == "1")
+    if sources.live_enabled():
+        try:
+            history = sources.fetch_observations(sources.history_window())
+        except Exception as e:
+            log.warning("no backend history (%s); training on simulated history", e)
+            history = None
+    else:
+        history = None
+    # need several days: evaluate() holds out 2 and the model learns time-of-day patterns
+    simulated = history is None or history.empty or history["timestamp"].max() - history["timestamp"].min() < timedelta(days=3)
+    if simulated:
+        if history is not None and not history.empty:
+            log.warning("backend history spans < 3 days; training on simulated history")
+        # shortcut: 4 days keeps the real ~15k-segment graph within memory; use real Person 1 history when available
+        history = prediction.simulate_history(G, days=4)
+        # anchor simulated history so it ends now (simulator's own dates are arbitrary)
+        history["timestamp"] += sources.now().replace(second=0, microsecond=0) - history["timestamp"].max()
+    model = prediction.GraphPredictor()
+    model.fit(G, history)
+    metrics = prediction.evaluate(G, history)
+    S.update(G=G, history=history, model=model, routes={},
+             metrics={**metrics, "trained_at": sources.now().isoformat(),
+                      "data_source": "simulated" if simulated else "historical"})
+    refresh()
+
+
+async def _refresher():
+    while True:
+        await asyncio.sleep(REFRESH_S)
+        try:
+            await asyncio.to_thread(refresh)
+        except Exception:
+            log.exception("refresh failed")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await asyncio.to_thread(load)
+    task = asyncio.create_task(_refresher())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="GoldenPath prediction & routing", lifespan=lifespan)
+# shortcut: open CORS for the demo, restrict to the dashboard origin before deployment
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def _meta():
+    return {"generated_at": S["last_update"].isoformat(), "data_source": S["data_source"], "stale": bool(S["stale"])}
+
+
+@app.get("/v1/health")
+def health():
+    G = S["G"]
+    return {"status": "ok", "graph_source": G.graph.get("source"), "nodes": G.number_of_nodes(),
+            "edges": G.number_of_edges(), "data_source": S["data_source"], "last_update": S["last_update"].isoformat()}
+
+
+def _in_bbox(coords, bbox):
+    s, w, n, e = bbox
+    return any(s <= lat <= n and w <= lon <= e for lat, lon in coords)
+
+
+@app.get("/v1/heatmap")
+def heatmap(horizon_min: int = Query(0), bbox: str | None = None):
+    if horizon_min not in HORIZONS:
+        raise HTTPException(422, f"horizon_min must be one of {HORIZONS}")
+    box = [float(x) for x in bbox.split(",")] if bbox else None
+    if box is not None and len(box) != 4:
+        raise HTTPException(422, "bbox must be s,w,n,e")
+    p, ts = S["preds"][horizon_min], (S["last_update"] + timedelta(minutes=horizon_min)).isoformat()
+    segs = []
+    for _, _, d in S["G"].edges(data=True):
+        if box and not _in_bbox(d["coords"], box):
+            continue
+        r = p.loc[d["segment_id"]]
+        segs.append({"segment_id": d["segment_id"], "coords": [[round(a, 5), round(b, 5)] for a, b in d["coords"]],
+                     "speed_kph": round(float(r.speed_kph), 1), "free_flow_kph": float(r.free_flow_kph),
+                     "level": r.level, "confidence": round(float(r.confidence), 2), "timestamp": ts})
+    return {**_meta(), "horizon_min": horizon_min, "segments": segs}
+
+
+class RouteRequest(BaseModel):
+    origin: tuple[float, float]
+    destination: tuple[float, float]
+    depart_at: str | None = None
+    vehicle_type: str = "ambulance"
+    alternatives: int = Field(3, ge=1, le=5)
+    avoid_flood: bool = True
+
+
+def _speed_fn(seg, minutes):
+    h = min(HORIZONS, key=lambda x: abs(x - minutes))
+    return float(S["preds"][h].at[seg, "speed_kph"])
+
+
+def _solve(rid, req: RouteRequest):
+    G = S["G"]
+    o = graph.nearest_node(G, *req.origin)
+    d = graph.nearest_node(G, *req.destination)
+    rain = float(S["weather"].get("rain_mm_h") or 0.0)
+    routes = routing.find_routes(G, o, d, _speed_fn, k=req.alternatives, avoid_flood=req.avoid_flood, rain_mm_h=rain)
+    if not routes:
+        raise HTTPException(404, "No route between these points on the road network")
+    for i, r in enumerate(routes):
+        r.update(route_id=f"{rid}_{i}", rank=i)
+    ref = routing.reference_route(G, o, d, _speed_fn)
+    return {**_meta(), "route_request_id": rid, "weather": {"rain_mm_h": rain},
+            "best": routes[0], "alternatives": routes[1:],
+            "reference": {"label": "shortest distance", "eta_s": ref["eta_s"], "distance_m": ref["distance_m"]},
+            "time_saved_s": max(0.0, ref["eta_s"] - routes[0]["eta_s"])}
+
+
+@app.post("/v1/route")
+def route(req: RouteRequest):
+    rid = "r_" + uuid.uuid4().hex[:8]
+    out = _solve(rid, req)
+    S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
+    return out
+
+
+@app.get("/v1/route/{rid}")
+def reroute(rid: str):
+    if rid not in S["routes"]:
+        raise HTTPException(404, "Unknown route_request_id")
+    req, prev_segs, prev_id = S["routes"][rid]
+    out = _solve(rid, req)
+    S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
+    return {**out, "changed": out["best"]["segment_ids"] != prev_segs, "previous_best_route_id": prev_id}
+
+
+@app.get("/v1/model/metrics")
+def metrics():
+    return S["metrics"]
+
+
+@app.get("/v1/segments/nearest")
+def segment_nearest(lat: float, lon: float):
+    return {"segment_id": graph.nearest_segment(S["G"], lat, lon)}
+
+
+@app.get("/v1/segments")
+def segments_geojson():
+    """All segments as GeoJSON, for Person 1's map-matching."""
+    feats = [{"type": "Feature", "properties": {"segment_id": d["segment_id"], "name": d.get("name"),
+                                                "free_flow_kph": d["free_flow_kph"]},
+              "geometry": {"type": "LineString", "coordinates": [[lon, lat] for lat, lon in d["coords"]]}}
+             for _, _, d in S["G"].edges(data=True)]
+    return {"type": "FeatureCollection", "features": feats}
