@@ -5,7 +5,7 @@ import { AnimatedShinyText } from '@/components/ui/animated-shiny-text'
 import { Badge } from '@/components/ui/badge'
 import { Drawer, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from '@/components/ui/drawer'
 import { DynamicContainer, DynamicIsland, DynamicIslandProvider, useDynamicIslandSize } from '@/components/ui/dynamic-island'
-import { FloatingPanelBody, FloatingPanelContent, FloatingPanelHeader, FloatingPanelRoot, FloatingPanelTrigger } from '@/components/ui/floating-panel'
+import { FloatingPanelBody, FloatingPanelContent, FloatingPanelRoot, FloatingPanelTrigger } from '@/components/ui/floating-panel'
 import { Switch } from '@/components/ui/switch'
 import { toastManager } from '@/components/ui/toast'
 import CountUp from '@/components/CountUp'
@@ -271,7 +271,6 @@ function Vehicle() {
             <Layers className="size-5" aria-label="Map layers" />
           </FloatingPanelTrigger>
           <FloatingPanelContent className="w-64">
-            <FloatingPanelHeader>Map layers</FloatingPanelHeader>
             <FloatingPanelBody className="space-y-3">
               <label className="flex items-center justify-between text-sm">Live traffic<Switch checked={showTraffic} onCheckedChange={setShowTraffic} /></label>
               <label className="flex items-center justify-between text-sm">Alternative routes<Switch checked={showAlt} onCheckedChange={setShowAlt} /></label>
