@@ -273,7 +273,7 @@ function Vehicle() {
         <RailButton label="Weather" count={rainy ? 1 : 0} onClick={() => setOpen('weather')}><CloudRain className="size-5" aria-hidden /></RailButton>
       </nav>
 
-      <div className="absolute top-1/2 right-3 flex -translate-y-1/2 flex-col gap-1 rounded-full bg-white/95 p-1.5 shadow-md">
+      <div className="absolute top-28 right-3 flex flex-col gap-1 rounded-full bg-white/95 p-1.5 shadow-md">
         <FloatingPanelRoot>
           <FloatingPanelTrigger title="Map layers" className="size-10 justify-center rounded-full border-0 px-0">
             <Layers className="size-5" aria-label="Map layers" />
@@ -302,7 +302,7 @@ function Vehicle() {
         </button>
       </div>
 
-      <section className="absolute inset-x-0 bottom-0 space-y-2 p-3">
+      <section className="absolute inset-x-0 bottom-0 mx-auto max-w-md space-y-2 p-3">
         <Island tone={tone} text={text} />
         <TripSheet
           trip={trip}
