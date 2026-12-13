@@ -61,6 +61,25 @@ def test_route_and_reevaluate(api):
     assert api.get("/v1/route/nope").status_code == 404
 
 
+def test_route_refuses_points_off_the_network(api, monkeypatch):
+    o, d = _corners(api)
+    far = api.post("/v1/route", json={"origin": [28.61, 77.21], "destination": d})  # Delhi
+    assert far.status_code == 422 and "outside coverage" in far.json()["detail"]
+    assert api.post("/v1/route", json={"origin": [123, 77.6], "destination": d}).status_code == 422
+    rid = api.post("/v1/route", json={"origin": o, "destination": d}).json()["route_request_id"]
+    assert api.get(f"/v1/route/{rid}", params={"from_lat": 0.0, "from_lon": 0.0}).status_code == 422
+    assert rid in service.S["routes"]  # a bad re-check keeps the stored request
+
+
+def test_route_store_is_bounded(api, monkeypatch):
+    monkeypatch.setattr(service, "MAX_ROUTES", 2)
+    o, d = _corners(api)
+    ids = [api.post("/v1/route", json={"origin": o, "destination": d}).json()["route_request_id"] for _ in range(2)]
+    api.get(f"/v1/route/{ids[0]}")  # used again: now the newest
+    api.post("/v1/route", json={"origin": o, "destination": d})
+    assert ids[0] in service.S["routes"] and ids[1] not in service.S["routes"] and len(service.S["routes"]) == 2
+
+
 def test_route_registers_watch_with_backend(api, monkeypatch):
     sent = []
     monkeypatch.setattr(sources, "BACKEND", "http://mock")

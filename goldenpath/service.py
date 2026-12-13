@@ -9,6 +9,7 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Annotated
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
@@ -21,6 +22,8 @@ log = logging.getLogger("goldenpath")
 HORIZONS = [0, 15, 30, 45, 60]
 STALE_AFTER = timedelta(minutes=15)
 REFRESH_S = 60
+MAX_SNAP_M = 5000  # main roads only: half of the city is <0.5 km from one, its fringe up to ~4 km; beyond 5 km is another place or a bad fix
+MAX_ROUTES = 1000  # stored route requests; the least recently used are dropped
 
 S = {}  # process state: graph, model, latest predictions, stored route requests
 
@@ -150,9 +153,12 @@ def heatmap(horizon_min: int = Query(0), bbox: str | None = None):
     return {**_meta(), "horizon_min": horizon_min, "segments": segs}
 
 
+LatLon = tuple[Annotated[float, Field(ge=-90, le=90)], Annotated[float, Field(ge=-180, le=180)]]
+
+
 class RouteRequest(BaseModel):
-    origin: tuple[float, float]
-    destination: tuple[float, float]
+    origin: LatLon
+    destination: LatLon
     depart_at: str | None = None
     vehicle_type: str = "ambulance"
     alternatives: int = Field(3, ge=1, le=5)
@@ -164,10 +170,26 @@ def _speed_fn(seg, minutes):
     return float(S["preds"][h].at[seg, "speed_kph"])
 
 
+def _snap(G, point, what):
+    """Nearest graph node, or 422 if the point is off the mapped network (e.g. a bad GPS fix or another city)."""
+    n = graph.nearest_node(G, *point)
+    m = float(graph._hav(point[0], point[1], G.nodes[n]["y"], G.nodes[n]["x"]))
+    if m > MAX_SNAP_M:
+        raise HTTPException(422, f"{what} is {m / 1000:.1f} km from the nearest mapped road, outside coverage")
+    return n
+
+
+def _remember(rid, entry):
+    S["routes"].pop(rid, None)  # re-insert: dict order is the eviction order
+    S["routes"][rid] = entry
+    while len(S["routes"]) > MAX_ROUTES:
+        S["routes"].pop(next(iter(S["routes"])))
+
+
 def _solve(rid, req: RouteRequest):
     G = S["G"]
-    o = graph.nearest_node(G, *req.origin)
-    d = graph.nearest_node(G, *req.destination)
+    o = _snap(G, req.origin, "Start")
+    d = _snap(G, req.destination, "Destination")
     rain = float(S["weather"].get("rain_mm_h") or 0.0)
     routes = routing.find_routes(G, o, d, _speed_fn, k=req.alternatives, avoid_flood=req.avoid_flood, rain_mm_h=rain)
     if not routes:
@@ -194,7 +216,7 @@ def _watch(rid, best):
 def route(req: RouteRequest):
     rid = "r_" + uuid.uuid4().hex[:8]
     out = _solve(rid, req)
-    S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
+    _remember(rid, (req, out["best"]["segment_ids"], out["best"]["route_id"]))
     _watch(rid, out["best"])
     return out
 
@@ -215,7 +237,7 @@ def reroute(rid: str, from_lat: float | None = Query(None, ge=-90, le=90), from_
     if from_lat is not None:  # the vehicle moved: re-plan from where it is now
         req = req.model_copy(update={"origin": (from_lat, from_lon)})
     out = _solve(rid, req)
-    S["routes"][rid] = (req, out["best"]["segment_ids"], out["best"]["route_id"])
+    _remember(rid, (req, out["best"]["segment_ids"], out["best"]["route_id"]))
     _watch(rid, out["best"])
     return {**out, "changed": not _same_road(prev_segs, out["best"]["segment_ids"]), "previous_best_route_id": prev_id}
 
