@@ -1,6 +1,6 @@
 # GoldenPath API contracts (v1)
 
-One source of truth for Person 1 (backend/data), Person 2 (prediction/routing/integration), Person 3 (frontend).
+One source of truth for Person 1 (backend/data), Person 2 (prediction/routing/integration), Person 3 (vehicle page).
 All JSON. Times are ISO-8601 UTC strings. Coordinates are `[lat, lon]`. Speeds km/h, distances metres, durations seconds.
 Every response that carries traffic numbers has `data_source`: `"live" | "historical" | "simulated"` and `generated_at`.
 The UI must show a visible badge when `data_source != "live"` or `stale == true`.
@@ -28,17 +28,6 @@ The best route's line. Person 1 also looks for live BMTC buses along it (identif
 {"route_id": "r_ab12", "coords": [[12.97, 77.59], [12.96, 77.60]]}
 ```
 → `{"ok": true, "points": 5, "expires_at": "..."}`. 422 if a point is outside Bengaluru or the route is over ~50 km; 429 when 10 routes are already watched.
-
-### `GET /api/vehicles` (auth: dispatcher or admin token; see §5)
-```json
-{"vehicles": [{"vehicle_id": "AMB-07", "type": "ambulance|fire", "lat": 12.97, "lon": 77.59,
-               "heading": 90, "speed_kph": 32, "updated_at": "...", "status": "available|en_route|busy"}]}
-```
-
-### `POST /api/vehicles/{vehicle_id}/location` (responder phone → Person 1; auth: `Authorization: Bearer <token>`)
-```json
-{"lat": 12.97, "lon": 77.59, "accuracy_m": 8, "heading": 90, "speed_kph": 30, "timestamp": "..."}
-```
 
 ## 2. Person 2 → Person 3 (prediction service, default `http://localhost:8001`)
 
@@ -84,41 +73,19 @@ Optional `from_lat`/`from_lon` (both or neither): re-plan from the vehicle's cur
 `{"baseline": {"mae_kph": 0, "rmse_kph": 0}, "model": {...}, "trained_at": "...", "data_source": "..."}`
 
 ## 3. Refresh
-- Frontend polls `/v1/heatmap` every 60 s and `/v1/route/{id}` every 30 s while a route is active, `/api/vehicles` every 5 s.
+- The vehicle page polls `/v1/heatmap` every 60 s while the traffic layer is on, and `/v1/route/{id}` every 30 s while a trip is set.
 - `stale: true` when the newest traffic observation is older than 15 min.
 
 ## 4. Segment IDs
 `segment_id = f"{u}-{v}-{key}"` from the OSMnx MultiDiGraph edge (OSM node ids). Stable as long as the same OSM extract is used.
 Person 1 map-matches bus GPS pings to segments with `GET /v1/segments/nearest?lat=&lon=` (served by Person 2) or by loading `data/segments.geojson`.
 
-## 5. Person 1 backend — auth, responders, status (default `http://localhost:8000`)
+## 5. Person 1 backend — extras and status (default `http://localhost:8000`)
 
-Errors everywhere: `{"detail": "<message>"}` with 400 bad input, 401 missing/invalid/expired token, 403 wrong role or vehicle not yours, 404 unknown id, 409 conflict, 422 validation, 503 upstream feed unavailable.
-Auth: `Authorization: Bearer <token>`; tokens are opaque, expire after `TOKEN_TTL_H` hours. Roles: `responder`, `dispatcher`, `admin`.
-§1 `GET /api/traffic/observations` and `GET /api/weather/current` are unauthenticated (pulled by the prediction service on the internal network).
+Errors everywhere: `{"detail": "<message>"}` with 400 bad input, 404 unknown id, 422 validation, 429 too many watched routes, 503 upstream feed unavailable.
+There is no sign-in and no dispatcher API. The vehicle page is used without an account: the crew picks its own destination, and its GPS position stays on the phone (only the route's start point goes to the prediction service).
 
-### Auth
-Users and vehicles are created with `python -m backend.seed` (no admin API). A responder account is bound to one vehicle (the crew shares it).
-- `POST /api/auth/login` `{"username","password"}` → `{"token","role","vehicle_id"|null,"expires_at"}`; 401 on bad credentials (same message for unknown user and wrong password).
-- `POST /api/auth/logout` → `{"ok": true}`
-
-### Vehicles
-- `GET /api/vehicles` (dispatcher/admin) → `{"vehicles":[<Vehicle>]}` where
-  `<Vehicle>` = §1 shape + `"registration","sharing": bool,"stale": bool,"location_age_s": number|null`.
-  `stale` = sharing but no update for `STALE_LOCATION_S` (default 60 s). `status` reads `offline` when not sharing.
-- `POST /api/vehicles/{vehicle_id}/location` (the responder bound to that vehicle) — body as §1, plus optional `"status"`. Marks the vehicle sharing. 403 if not their vehicle. 422 if the timestamp is > 5 min in the future. → `{"ok": true}`
-- `POST /api/vehicles/{vehicle_id}/sharing` (same responder) `{"sharing": false}` → stops sharing (status `offline`). → `{"ok": true}`
-- `GET /api/vehicles/{vehicle_id}/history?since=<iso>&limit=500` (dispatcher/admin) → `{"vehicle_id","points":[{"lat","lon","timestamp","speed_kph","heading","accuracy_m"}]}` oldest first.
-
-### Jobs and messages
-"Crew or dispatch" = the responder bound to that vehicle, or any dispatcher/admin. Others get 403.
-- `POST /api/vehicles/{vehicle_id}/assignment` (dispatcher/admin) `{"destination": [lat, lon], "label": "St John's Hospital", "note": "..."?}` → `{"ok": true, "assignment_id": 1}`. Replaces the vehicle's active job.
-- `GET /api/vehicles/{vehicle_id}/assignment` (crew or dispatch) → `{"assignment": {"assignment_id","destination","label","note","created_at"} | null}`
-- `POST /api/vehicles/{vehicle_id}/assignment/clear` (crew or dispatch) → `{"ok": true}` (the crew clears it on arrival).
-- `GET /api/vehicles/{vehicle_id}/messages?since_id=0` (crew or dispatch) → `{"vehicle_id","messages":[{"id","from","role","body","created_at"}]}`, newest 100, oldest first.
-- `POST /api/vehicles/{vehicle_id}/messages` (crew or dispatch) `{"body": "..."}` (1–500 chars) → `{"ok": true, "id": 7}`
-
-### Traffic and weather extras (unauthenticated)
+### Traffic and weather extras
 - `GET /api/traffic/corridors` → `{"generated_at","corridors":[{"corridor_id","name","speed_kph"|null,"n_samples","n_buses","updated_at"|null,"source"}]}` (latest 15-min bucket per corridor).
 - `GET /api/weather/forecast?hours=6` → `{"source","fetched_at","hours":[{"timestamp","rain_mm_h","precip_probability","temperature_c"}]}`
 - `source` is `"live"`/`"open-meteo"` for real data and `"mock"` for simulated fallbacks. The UI badges `mock`.

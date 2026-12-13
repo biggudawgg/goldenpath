@@ -1,4 +1,4 @@
-"""Prediction + routing API for the dispatcher dashboard (docs/CONTRACTS.md §2).
+"""Prediction + routing API for the vehicle page (docs/CONTRACTS.md §2).
 
 Run: .venv\\Scripts\\python.exe -m uvicorn goldenpath.service:app --port 8001
 Env: GP_BACKEND_URL (Person 1 backend; unset = simulated feed), GP_OFFLINE=1 (synthetic graph, no OSM download).

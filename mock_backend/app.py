@@ -4,13 +4,11 @@ import random
 from datetime import datetime, timezone
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI
 
 app = FastAPI(title="GoldenPath mock backend")
 
 _segments: list[dict] | None = None  # cached (segment_id, free_flow_kph) pairs, fetched once
-_vehicles: dict[str, dict] = {}
 
 
 def _now() -> str:
@@ -53,30 +51,3 @@ def watch(body: dict):
 def weather():
     return {"timestamp": _now(), "rain_mm_h": float(os.environ.get("MOCK_RAIN_MM_H", "0.0")),
             "temperature_c": 24.0, "source": "simulated"}
-
-
-@app.get("/api/vehicles")
-def vehicles():
-    return {"vehicles": list(_vehicles.values())}
-
-
-class Location(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lon: float = Field(ge=-180, le=180)
-    accuracy_m: float | None = None
-    heading: float = 0
-    speed_kph: float = 0
-    timestamp: str | None = None
-
-
-@app.post("/api/vehicles/{vehicle_id}/location")
-def post_location(vehicle_id: str, body: Location, type: str = "ambulance",
-                  authorization: str | None = Header(None)):
-    if authorization != f"Bearer {os.environ.get('MOCK_RESPONDER_TOKEN', 'demo-token')}":
-        raise HTTPException(status_code=401, detail="invalid token")
-    _vehicles[vehicle_id] = {
-        "vehicle_id": vehicle_id, "type": type, "lat": body.lat, "lon": body.lon,
-        "heading": body.heading, "speed_kph": body.speed_kph,
-        "updated_at": body.timestamp or _now(), "status": "en_route",
-    }
-    return {"ok": True}

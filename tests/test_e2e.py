@@ -89,7 +89,7 @@ def test_short_backend_history_falls_back_to_simulated(monkeypatch):
 
 
 def test_live_path_via_mock_backend(api, monkeypatch):
-    """Person 1 feed -> refresh -> data_source 'live'; responder GPS -> vehicles list."""
+    """Person 1 feed -> refresh -> data_source 'live'."""
     mc = TestClient(mock.app)
     seg = next(iter(service.S["G"].edges(data=True)))[2]["segment_id"]
     monkeypatch.setattr(sources, "BACKEND", "http://mock")
@@ -105,8 +105,3 @@ def test_live_path_via_mock_backend(api, monkeypatch):
     assert hm["stale"] is False
     assert next(s for s in hm["segments"] if s["segment_id"] == seg)["level"] != "grey"  # live obs actually used
 
-    tok = {"Authorization": "Bearer demo-token"}
-    assert mc.post("/api/vehicles/AMB-07/location", json={"lat": 12.97, "lon": 77.59}).status_code == 401
-    assert mc.post("/api/vehicles/AMB-07/location", json={"lat": 12.97, "lon": 77.59}, headers=tok).status_code == 200
-    v = mc.get("/api/vehicles").json()["vehicles"]
-    assert any(x["vehicle_id"] == "AMB-07" for x in v)
