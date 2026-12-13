@@ -119,7 +119,10 @@ function Vehicle() {
   const [hospitalsOffline, setHospitalsOffline] = useState(false)
   const [online, setOnline] = useState(() => navigator.onLine)
   const [selected, setSelected] = useState<Hospital | null>(null)
-  const [anchor, setAnchor] = useState<Fix | null>(null) // where the hospital list was measured from
+  const [anchor, setAnchor] = useState<Fix | null>(null) // GPS position the hospital list was measured from
+  const anchorRef = useRef<Fix | null>(null)
+  const [viewAnchor, setViewAnchor] = useState<{ lat: number; lon: number } | null>(null) // map centre, when GPS can't be used
+  const [gpsOutside, setGpsOutside] = useState(false) // GPS works but is outside the mapped city
 
   const lastAccepted = useRef<Fix | null>(null)
   const fixRef = useRef<Fix | null>(null) // newest fix, set in the GPS callback
@@ -146,7 +149,11 @@ function Vehicle() {
         // a vague fix (e.g. a laptop's Wi-Fi location) still places the vehicle and plans the route; only mileage needs good fixes
         fixRef.current = f
         setFix(f)
-        setAnchor((a) => (!a || distanceM(a, f) > HOSPITALS_REFRESH_M ? f : a))
+        if (!anchorRef.current || distanceM(anchorRef.current, f) > HOSPITALS_REFRESH_M) {
+          anchorRef.current = f
+          setAnchor(f)
+          setGpsOutside(false)
+        }
         const prev = lastAccepted.current
         if (!acceptFix(prev, f)) return
         lastAccepted.current = f
@@ -247,10 +254,13 @@ function Vehicle() {
 
   // --- hospitals: nearest by predicted time, re-measured after 1 km or 5 min --------------------------------
   useEffect(() => localStorage.setItem('gp_needs', JSON.stringify(needs)), [needs])
+  // no usable GPS (none yet, denied, or outside the city): measure from the map centre instead, and say so
+  const fromMap = !anchor || gpsOutside
+  const origin = fromMap ? viewAnchor : anchor
   useEffect(() => {
-    if (!anchor) return
+    if (!origin) return
     let alive = true
-    const load = () => getHospitals([anchor.lat, anchor.lon], needs).then(
+    const load = () => getHospitals([origin.lat, origin.lon], needs).then(
       (r) => {
         if (!alive) return
         setLabels({ facilities: r.facilities, schemes: r.schemes })
@@ -258,7 +268,11 @@ function Vehicle() {
         setHospitalsOffline(!!r.offline)
         setHospitalError(null)
       },
-      (e) => alive && setHospitalError(e instanceof HttpError && e.status < 500 ? e.message : 'Hospitals unavailable, retrying…'),
+      (e) => {
+        if (!alive) return
+        if (!fromMap && e instanceof HttpError && e.status === 422) return setGpsOutside(true) // GPS outside the city: use the map
+        setHospitalError(e instanceof HttpError && e.status < 500 ? `${e.message}. Move the map to Bengaluru.` : 'Hospitals unavailable, retrying…')
+      },
     )
     void load()
     const t = setInterval(load, 300_000)
@@ -266,11 +280,10 @@ function Vehicle() {
       alive = false
       clearInterval(t)
     }
-  }, [anchor, needs])
+  }, [origin, needs, fromMap])
 
   function showHospital(id: string) {
-    const f = fixRef.current
-    getHospital(id, f && [f.lat, f.lon]).then((r) => {
+    getHospital(id, origin && [origin.lat, origin.lon]).then((r) => {
       setLabels({ facilities: r.facilities, schemes: r.schemes })
       setSelected(r.hospital)
     }, () => toastManager.add({ title: 'Hospital details unavailable', description: 'Try again in a moment', type: 'error' }))
@@ -346,6 +359,7 @@ function Vehicle() {
         onPick={pick}
         hospitals={hospitals ?? []}
         onHospital={showHospital}
+        onView={(c) => setViewAnchor((a) => (!a || distanceM(a, c) > HOSPITALS_REFRESH_M ? c : a))}
       />
 
       <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start p-3">
@@ -445,7 +459,8 @@ function Vehicle() {
         onOpenChange={(o) => setOpen(o ? 'hospitals' : null)}
         labels={labels}
         hospitals={hospitals}
-        error={!anchor ? 'Waiting for GPS to find hospitals near you' : hospitalError}
+        error={hospitalError}
+        fromMap={fromMap}
         offline={hospitalsOffline}
         needs={needs}
         onNeeds={(n) => {
@@ -457,12 +472,13 @@ function Vehicle() {
       <Patient
         open={open === 'patient'}
         onOpenChange={(o) => setOpen(o ? 'patient' : null)}
-        at={fix && [fix.lat, fix.lon]}
+        at={origin && [origin.lat, origin.lon]}
+        fromMap={fromMap}
         labels={labels}
         onOpenHospital={setSelected}
         onRoute={routeTo}
       />
-      <HospitalPanel hospital={selected} labels={labels} onOpenChange={(o) => !o && setSelected(null)} onRoute={routeTo} />
+      <HospitalPanel hospital={selected} labels={labels} fromMap={fromMap} onOpenChange={(o) => !o && setSelected(null)} onRoute={routeTo} />
 
       <Drawer open={open === 'weather'} onOpenChange={(o) => setOpen(o ? 'weather' : null)}>
         <DrawerPopup showBar>

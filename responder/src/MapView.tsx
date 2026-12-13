@@ -49,9 +49,11 @@ type Props = {
   onPick: (at: [number, number]) => void
   hospitals: Hospital[]
   onHospital: (id: string) => void
+  /** The map's centre after it loads and after every move. */
+  onView: (center: { lat: number; lon: number }) => void
 }
 
-export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives, onPick, hospitals, onHospital }: Props) {
+export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives, onPick, hospitals, onHospital, onView }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const [ready, setReady] = useState(false)
@@ -63,10 +65,12 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   const userMove = useRef(onUserMove)
   const pick = useRef(onPick)
   const hospital = useRef(onHospital)
+  const view = useRef(onView)
   useEffect(() => {
     userMove.current = onUserMove
     pick.current = onPick
     hospital.current = onHospital
+    view.current = onView
   })
 
   useEffect(() => {
@@ -84,6 +88,9 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
       if (h) hospital.current(String(h.properties.id))
       else pick.current([e.lngLat.lat, e.lngLat.lng])
     })
+    const center = () => view.current({ lat: m.getCenter().lat, lon: m.getCenter().lng })
+    m.on('moveend', center)
+    m.on('load', center)
     m.on('mouseenter', 'hosp', () => (m.getCanvas().style.cursor = 'pointer'))
     m.on('mouseleave', 'hosp', () => (m.getCanvas().style.cursor = ''))
     // keyboard: arrow keys pan (maplibre), Enter sets the destination under the centre crosshair

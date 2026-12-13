@@ -51,19 +51,22 @@ type ListProps = {
   hospitals: Hospital[] | null
   error: string | null
   offline: boolean
+  fromMap: boolean
   needs: string[]
   onNeeds: (n: string[]) => void
   onSelect: (h: Hospital) => void
 }
 
-export function HospitalList({ open, onOpenChange, labels, hospitals, error, offline, needs, onNeeds, onSelect }: ListProps) {
+export function HospitalList({ open, onOpenChange, labels, hospitals, error, offline, fromMap, needs, onNeeds, onSelect }: ListProps) {
   const toggle = (k: string) => onNeeds(needs.includes(k) ? needs.filter((n) => n !== k) : [...needs, k])
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerPopup showBar>
         <DrawerHeader>
           <DrawerTitle>Hospitals</DrawerTitle>
-          <DrawerDescription>By predicted travel time from your position. Tap one for details.</DrawerDescription>
+          <DrawerDescription>
+            {fromMap ? 'No GPS position here: times are from the centre of the map. Move the map to change it.' : 'By predicted travel time from your position.'} Tap one for details.
+          </DrawerDescription>
         </DrawerHeader>
         <DrawerPanel className="space-y-3">
           {labels && (
@@ -113,9 +116,10 @@ type PanelProps = {
   labels: HospitalLabels | null
   onOpenChange: (o: boolean) => void
   onRoute: (h: Hospital) => void
+  fromMap: boolean
 }
 
-export function HospitalPanel({ hospital: h, labels, onOpenChange, onRoute }: PanelProps) {
+export function HospitalPanel({ hospital: h, labels, onOpenChange, onRoute, fromMap }: PanelProps) {
   return (
     <Drawer open={!!h} onOpenChange={onOpenChange}>
       <DrawerPopup showBar>
@@ -124,7 +128,7 @@ export function HospitalPanel({ hospital: h, labels, onOpenChange, onRoute }: Pa
             <DrawerHeader>
               <DrawerTitle>{h.name}</DrawerTitle>
               <DrawerDescription>
-                {h.eta_s != null && <strong className="text-zinc-900">{minutes(h.eta_s)} away · </strong>}
+                {h.eta_s != null && <strong className="text-zinc-900">{minutes(h.eta_s)} {fromMap ? 'from the map centre' : 'away'} · </strong>}
                 {h.address ?? 'No address on record'}
               </DrawerDescription>
             </DrawerHeader>

@@ -57,13 +57,14 @@ type Props = {
   open: boolean
   onOpenChange: (o: boolean) => void
   at: [number, number] | null
+  fromMap: boolean
   labels: HospitalLabels | null
   onOpenHospital: (h: Hospital) => void
   onRoute: (h: Hospital) => void
 }
 
 /** Describe the patient (voice or typing) -> conditions the crew confirms -> nearest emergency vs best match. */
-export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHospital, onRoute }: Props) {
+export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, onOpenHospital, onRoute }: Props) {
   const [text, setText] = useState('') // health details: kept in memory only, never stored or sent
   const [lang, setLang] = useState<string>('en-IN')
   const [listening, setListening] = useState(false)
@@ -104,7 +105,7 @@ export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHos
   }
 
   async function suggest() {
-    if (!at) return setError('Waiting for GPS')
+    if (!at) return setError('Waiting for the map or GPS')
     setBusy(true)
     setError(null)
     try {
@@ -196,6 +197,7 @@ export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHos
 
           {result && labels && (
             <div className="space-y-2">
+              {fromMap && <p role="status" className="text-xs text-zinc-500">No GPS position: times are from the centre of the map.</p>}
               {result.offline && (
                 <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
                   No signal: suggestions come from your last saved hospital list and may not fit this patient or place. Call ahead.
