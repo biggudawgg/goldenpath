@@ -7,7 +7,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { MapPin, Navigation } from 'lucide-react'
 import { Ripple } from '@/components/ui/ripple'
-import { getHeatmap, type RouteResponse } from './api'
+import { getHeatmap, type Hospital, type RouteResponse } from './api'
 import type { Fix } from './track'
 
 // maplibre looks for its worker next to its own module file, which bundling moves: point it at the emitted asset
@@ -47,9 +47,11 @@ type Props = {
   showAlternatives: boolean
   /** Map tapped (not dragged) at [lat, lon]. */
   onPick: (at: [number, number]) => void
+  hospitals: Hospital[]
+  onHospital: (id: string) => void
 }
 
-export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives, onPick }: Props) {
+export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives, onPick, hospitals, onHospital }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const [ready, setReady] = useState(false)
@@ -60,19 +62,30 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   const dest = useRef<maplibregl.Marker | null>(null)
   const userMove = useRef(onUserMove)
   const pick = useRef(onPick)
+  const hospital = useRef(onHospital)
   useEffect(() => {
     userMove.current = onUserMove
     pick.current = onPick
+    hospital.current = onHospital
   })
 
   useEffect(() => {
     const m = new maplibregl.Map({ container: box.current!, style: STYLE, center: BENGALURU, zoom: 13, attributionControl: false })
     m.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right') // bottom is covered by the trip panel
     map.current = m
+    if (import.meta.env.DEV) (window as unknown as { __map: maplibregl.Map }).__map = m // dev only: browser tests find pins with it
     me.current = new maplibregl.Marker({ element: meEl })
     dest.current = new maplibregl.Marker({ element: destEl, anchor: 'bottom' })
     m.on('dragstart', () => userMove.current())
-    m.on('click', (e) => pick.current([e.lngLat.lat, e.lngLat.lng]))
+    m.on('click', (e) => {
+      // a tap on (or near: fingers are wide) a hospital pin opens its panel instead of dropping a destination
+      const box: [maplibregl.PointLike, maplibregl.PointLike] = [[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]]
+      const h = m.getLayer('hosp') && m.queryRenderedFeatures(box, { layers: ['hosp'] })[0]
+      if (h) hospital.current(String(h.properties.id))
+      else pick.current([e.lngLat.lat, e.lngLat.lng])
+    })
+    m.on('mouseenter', 'hosp', () => (m.getCanvas().style.cursor = 'pointer'))
+    m.on('mouseleave', 'hosp', () => (m.getCanvas().style.cursor = ''))
     // keyboard: arrow keys pan (maplibre), Enter sets the destination under the centre crosshair
     const canvas = m.getCanvas()
     canvas.setAttribute('aria-label', 'Map. Arrow keys move it; Enter sets the destination at the centre.')
@@ -84,13 +97,19 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
       }
     })
     m.on('load', () => {
-      for (const id of ['heat', 'alt', 'gap', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
+      for (const id of ['heat', 'alt', 'gap', 'best', 'acc', 'hosp']) m.addSource(id, { type: 'geojson', data: EMPTY })
       m.addLayer({ id: 'heat', type: 'line', source: 'heat', paint: { 'line-color': LEVEL_COLOR as never, 'line-width': 3, 'line-opacity': 0.8 } })
       m.addLayer({ id: 'alt', type: 'line', source: 'alt', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#71717a', 'line-width': 4, 'line-opacity': 0.6, 'line-dasharray': [2, 1.5] } })
       m.addLayer({ id: 'gap', type: 'line', source: 'gap', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 3, 'line-opacity': 0.7, 'line-dasharray': [1, 2] } })
       m.addLayer({ id: 'best-casing', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } })
       m.addLayer({ id: 'best', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 6 } })
       m.addLayer({ id: 'acc', type: 'fill', source: 'acc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } })
+      // hospitals: red when a person verified something there, white with a red ring when only OpenStreetMap says so
+      m.addLayer({ id: 'hosp', type: 'circle', source: 'hosp', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 15, 9],
+        'circle-color': ['case', ['>', ['get', 'verified'], 0], '#dc2626', '#ffffff'],
+        'circle-stroke-color': '#dc2626', 'circle-stroke-width': 2.5,
+      } })
       setReady(true)
     })
     return () => m.remove()
@@ -141,6 +160,15 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     if (destination) dest.current!.setLngLat([destination[1], destination[0]]).addTo(map.current)
     else dest.current!.remove()
   }, [ready, destination])
+
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m) return
+    ;(m.getSource('hosp') as GeoJSONSource).setData({
+      type: 'FeatureCollection',
+      features: hospitals.map((h) => ({ type: 'Feature', properties: { id: h.id, verified: h.verified_count }, geometry: { type: 'Point', coordinates: [h.lon, h.lat] } })),
+    })
+  }, [ready, hospitals])
 
   // traffic heatmap around the visible area, refreshed every 60 s (CONTRACTS §3) and when the view leaves the loaded area
   useEffect(() => {

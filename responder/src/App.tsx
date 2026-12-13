@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Ambulance, Briefcase, CloudRain, Layers, LocateFixed, MapPinCheck, Siren } from 'lucide-react'
+import { Ambulance, Briefcase, CloudRain, Hospital as HospitalIcon, Layers, LocateFixed, MapPinCheck, Siren } from 'lucide-react'
 import { AnimatedCircularProgressBar } from '@/components/ui/animated-circular-progress-bar'
 import { AnimatedShinyText } from '@/components/ui/animated-shiny-text'
 import { Badge } from '@/components/ui/badge'
@@ -10,7 +10,11 @@ import { Switch } from '@/components/ui/switch'
 import { toastManager } from '@/components/ui/toast'
 import CountUp from '@/components/CountUp'
 import HoldButton from '@/components/kokonutui/hold-button'
-import { getForecast, getWeather, HttpError, planRoute, recheckRoute, type Forecast, type RouteResponse, type Trip, type Weather } from './api'
+import {
+  getForecast, getHospital, getHospitals, getWeather, HttpError, planRoute, recheckRoute,
+  type Forecast, type Hospital, type HospitalLabels, type RouteResponse, type Trip, type Weather,
+} from './api'
+import { HospitalList, HospitalPanel } from './Hospitals'
 import { MapView } from './MapView'
 import { TripSheet } from './TripSheet'
 import { acceptFix, addMileage, distanceM, type Fix, type Mileage } from './track'
@@ -31,10 +35,12 @@ const storedTrip = (): Trip | null => {
   const t = stored<Partial<Trip> | null>('gp_trip', null)
   const d = t?.destination
   return Array.isArray(d) && d.length === 2 && d.every(Number.isFinite) && typeof t?.created_at === 'string'
-    ? { destination: d, label: typeof t.label === 'string' ? t.label : 'Dropped pin', started: t.started === true, created_at: t.created_at }
+    ? { destination: d, label: typeof t.label === 'string' ? t.label : 'Dropped pin', started: t.started === true, created_at: t.created_at,
+        ...(typeof t.hospital_id === 'string' && { hospital_id: t.hospital_id }) }
     : null
 }
 const ARRIVED_M = 75 // within this of the pin, nudge the crew to finish the trip
+const HOSPITALS_REFRESH_M = 1000 // re-sort hospitals by travel time after moving this far
 
 export default function App() {
   return (
@@ -104,7 +110,13 @@ function Vehicle() {
   const [follow, setFollow] = useState(true)
   const [showTraffic, setShowTraffic] = useState(false)
   const [showAlt, setShowAlt] = useState(true)
-  const [open, setOpen] = useState<'trip' | 'weather' | null>(null)
+  const [open, setOpen] = useState<'trip' | 'weather' | 'hospitals' | null>(null)
+  const [needs, setNeeds] = useState<string[]>(() => stored('gp_needs', ['emergency']))
+  const [labels, setLabels] = useState<HospitalLabels | null>(null)
+  const [hospitals, setHospitals] = useState<Hospital[] | null>(null)
+  const [hospitalError, setHospitalError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Hospital | null>(null)
+  const [anchor, setAnchor] = useState<Fix | null>(null) // where the hospital list was measured from
 
   const lastAccepted = useRef<Fix | null>(null)
   const fixRef = useRef<Fix | null>(null) // newest fix, set in the GPS callback
@@ -131,6 +143,7 @@ function Vehicle() {
         // a vague fix (e.g. a laptop's Wi-Fi location) still places the vehicle and plans the route; only mileage needs good fixes
         fixRef.current = f
         setFix(f)
+        setAnchor((a) => (!a || distanceM(a, f) > HOSPITALS_REFRESH_M ? f : a))
         const prev = lastAccepted.current
         if (!acceptFix(prev, f)) return
         lastAccepted.current = f
@@ -214,6 +227,49 @@ function Vehicle() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId, hasFix])
 
+  // --- hospitals: nearest by predicted time, re-measured after 1 km or 5 min --------------------------------
+  useEffect(() => localStorage.setItem('gp_needs', JSON.stringify(needs)), [needs])
+  useEffect(() => {
+    if (!anchor) return
+    let alive = true
+    const load = () => getHospitals([anchor.lat, anchor.lon], needs).then(
+      (r) => {
+        if (!alive) return
+        setLabels({ facilities: r.facilities, schemes: r.schemes })
+        setHospitals(r.hospitals)
+        setHospitalError(null)
+      },
+      (e) => alive && setHospitalError(e instanceof HttpError && e.status < 500 ? e.message : 'Hospitals unavailable, retrying…'),
+    )
+    void load()
+    const t = setInterval(load, 300_000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [anchor, needs])
+
+  function showHospital(id: string) {
+    const f = fixRef.current
+    getHospital(id, f && [f.lat, f.lon]).then((r) => {
+      setLabels({ facilities: r.facilities, schemes: r.schemes })
+      setSelected(r.hospital)
+    }, () => toastManager.add({ title: 'Hospital details unavailable', description: 'Try again in a moment', type: 'error' }))
+  }
+
+  function routeTo(h: Hospital) {
+    if (trip?.started) {
+      toastManager.add({ title: 'Trip in progress', description: 'Cancel it before choosing a new destination', type: 'warning' })
+      return
+    }
+    setSelected(null)
+    setOpen(null)
+    setRoute(null)
+    setRouteError(null)
+    setFollow(false)
+    setTrip({ destination: h.destination, label: h.name, hospital_id: h.id, started: false, created_at: new Date().toISOString() })
+  }
+
   function clearTrip() {
     setTrip(null)
     setRoute(null)
@@ -266,6 +322,8 @@ function Vehicle() {
         showTraffic={showTraffic}
         showAlternatives={showAlt}
         onPick={pick}
+        hospitals={hospitals ?? []}
+        onHospital={showHospital}
       />
 
       <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start p-3">
@@ -280,6 +338,7 @@ function Vehicle() {
 
       <nav className="absolute top-24 left-3 flex flex-col gap-3 rounded-full bg-white/95 px-1.5 py-3 shadow-md" aria-label="Quick actions">
         {trip && <RailButton label="Trip" onClick={() => setOpen('trip')}><Briefcase className="size-5" aria-hidden /></RailButton>}
+        <RailButton label="Hospitals" onClick={() => setOpen('hospitals')}><HospitalIcon className="size-5" aria-hidden /></RailButton>
         <RailButton label="Weather" count={rainy ? 1 : 0} onClick={() => setOpen('weather')}><CloudRain className="size-5" aria-hidden /></RailButton>
       </nav>
 
@@ -323,6 +382,7 @@ function Vehicle() {
           open={open === 'trip'}
           onOpenChange={(o) => setOpen(o ? 'trip' : null)}
           onCancel={clearTrip}
+          onHospitalInfo={trip?.hospital_id ? () => showHospital(trip.hospital_id!) : undefined}
         />
         <div className="flex items-center justify-between gap-2 rounded-3xl bg-white p-3 shadow-lg">
           <div className="w-20 text-center">
@@ -356,6 +416,21 @@ function Vehicle() {
           </div>
         </div>
       </section>
+
+      <HospitalList
+        open={open === 'hospitals'}
+        onOpenChange={(o) => setOpen(o ? 'hospitals' : null)}
+        labels={labels}
+        hospitals={hospitals}
+        error={!anchor ? 'Waiting for GPS to find hospitals near you' : hospitalError}
+        needs={needs}
+        onNeeds={(n) => {
+          setNeeds(n)
+          setHospitals(null)
+        }}
+        onSelect={(h) => setSelected(h)}
+      />
+      <HospitalPanel hospital={selected} labels={labels} onOpenChange={(o) => !o && setSelected(null)} onRoute={routeTo} />
 
       <Drawer open={open === 'weather'} onOpenChange={(o) => setOpen(o ? 'weather' : null)}>
         <DrawerPopup showBar>

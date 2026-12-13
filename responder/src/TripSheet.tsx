@@ -18,6 +18,7 @@ type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCancel: () => void
+  onHospitalInfo?: () => void
 }
 
 /** Contract rule: badge anything that isn't fresh live data. */
@@ -35,7 +36,7 @@ function useNow(everyMs: number) {
   return now
 }
 
-export function TripSheet({ trip, route, routeError, routeVersion, fix, open, onOpenChange, onCancel }: Props) {
+export function TripSheet({ trip, route, routeError, routeVersion, fix, open, onOpenChange, onCancel, onHospitalInfo }: Props) {
   const now = useNow(30_000)
 
   if (!trip) {
@@ -60,7 +61,7 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
   }
 
   const best = route?.best
-  const label = route?.destination_road ? `Near ${route.destination_road}` : trip.label
+  const label = trip.hospital_id ? trip.label : route?.destination_road ? `Near ${route.destination_road}` : trip.label
   return (
     <>
       <BlurFade key={routeVersion} duration={0.3}>
@@ -120,6 +121,11 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
               <Step title="Planned" />
               <Step title="En route" />
             </Stepper>
+            {onHospitalInfo && (
+              <button type="button" onClick={onHospitalInfo} className="w-full rounded-xl border border-zinc-200 py-2 text-sm font-medium">
+                Hospital facilities and phone
+              </button>
+            )}
             {/* the Stepper hides descriptions on narrow screens, so the instruction lives here */}
             <p className="text-sm text-zinc-600">{trip.started ? 'Hold the green button when you arrive.' : 'Hold the red button to start the trip.'}</p>
             {route && best && (

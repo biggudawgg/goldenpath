@@ -4,7 +4,7 @@ const BACKEND = (import.meta.env.VITE_BACKEND_URL ?? 'http://localhost:8000').re
 const PREDICT = (import.meta.env.VITE_PREDICTION_URL ?? 'http://localhost:8001').replace(/\/$/, '')
 
 /** Where this vehicle is going. Chosen by the crew on the map, kept in localStorage. */
-export type Trip = { destination: [number, number]; label: string; started: boolean; created_at: string }
+export type Trip = { destination: [number, number]; label: string; started: boolean; created_at: string; hospital_id?: string }
 export type Weather = { timestamp: string; rain_mm_h: number; temperature_c: number | null; source: string }
 export type Forecast = { source: string; hours: { timestamp: string; rain_mm_h: number; precip_probability: number | null }[] }
 export type Route = {
@@ -47,6 +47,26 @@ export const planRoute = (origin: [number, number], destination: [number, number
 
 export const recheckRoute = (rid: string, from: [number, number]) =>
   req<RouteResponse>(`${PREDICT}/v1/route/${rid}?from_lat=${from[0]}&from_lon=${from[1]}`)
+
+/** verified = a person checked it (source + date); unverified = an OpenStreetMap tag; unknown = nobody knows. */
+export type FactStatus = 'verified' | 'unverified' | 'unknown'
+export type Fact = { available: boolean | null; status: FactStatus; source: string | null; checked_on: string | null; checked_by: string | null }
+export type Hospital = {
+  id: string; name: string; lat: number; lon: number; address: string | null; website: string | null
+  operator_type: string | null; beds_total: string | null; osm_specialities: string[]
+  facilities: Record<string, Fact>; schemes: Record<string, Fact>
+  entrance: { lat: number; lon: number; status: FactStatus; source: string; checked_on: string | null } | null
+  phone: { number: string; status: FactStatus; source: string; checked_on: string | null } | null
+  destination: [number, number]; eta_s?: number | null; verified_count: number
+}
+export type HospitalLabels = { facilities: Record<string, string>; schemes: Record<string, string> }
+
+export const getHospitals = (at: [number, number], needs: string[], limit = 30) =>
+  req<HospitalLabels & { data_source: string; stale: boolean; hospitals: Hospital[] }>(
+    `${PREDICT}/v1/hospitals?lat=${at[0]}&lon=${at[1]}&limit=${limit}&needs=${needs.join(',')}`)
+
+export const getHospital = (id: string, at: [number, number] | null) =>
+  req<HospitalLabels & { hospital: Hospital }>(`${PREDICT}/v1/hospitals/${encodeURIComponent(id)}${at ? `?lat=${at[0]}&lon=${at[1]}` : ''}`)
 
 /** bbox = [south, west, north, east]. Grey (not enough data) roads are left out: drawn, they cover every road and hide real congestion. */
 export const getHeatmap = (bbox: [number, number, number, number]) =>
