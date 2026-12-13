@@ -107,6 +107,16 @@ def test_short_backend_history_falls_back_to_simulated(monkeypatch):
     assert service.S["metrics"]["data_source"] == "simulated"
 
 
+def test_empty_live_feed_is_not_labelled_live(api, monkeypatch):
+    monkeypatch.setattr(sources, "BACKEND", "http://mock")
+    monkeypatch.setattr(sources, "fetch_observations", lambda since: service.sources_empty())
+    monkeypatch.setattr(sources, "fetch_weather", lambda: {"rain_mm_h": 0.0})
+    service.refresh()
+    h = api.get("/v1/health").json()
+    assert h["data_source"] == "historical"
+    assert api.get("/v1/heatmap").json()["stale"] is True
+
+
 def test_live_path_via_mock_backend(api, monkeypatch):
     """Person 1 feed -> refresh -> data_source 'live'."""
     mc = TestClient(mock.app)

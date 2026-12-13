@@ -44,7 +44,8 @@ def refresh():
     if sources.live_enabled():
         try:
             recent = sources.fetch_observations(now - timedelta(minutes=60))
-            data_source = "simulated" if recent.attrs.get("source") == "mock" else "live"
+            # an empty batch means predictions rest on the model alone: not live
+            data_source = "simulated" if recent.attrs.get("source") == "mock" else "live" if len(recent) else "historical"
             # backend stamps after our `now` (and clocks skew); predict() drops "future" rows, so clip
             recent["timestamp"] = recent["timestamp"].clip(upper=now)
             weather = sources.fetch_weather()
