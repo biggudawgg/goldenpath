@@ -13,7 +13,7 @@ import HoldButton from '@/components/kokonutui/hold-button'
 import { getForecast, getWeather, HttpError, planRoute, recheckRoute, type Forecast, type RouteResponse, type Trip, type Weather } from './api'
 import { MapView } from './MapView'
 import { TripSheet } from './TripSheet'
-import { acceptFix, addMileage, type Fix, type Mileage } from './track'
+import { acceptFix, addMileage, distanceM, type Fix, type Mileage } from './track'
 
 const today = () => new Date().toLocaleDateString('en-CA')
 const stored = <T,>(key: string, fallback: T): T => {
@@ -24,6 +24,7 @@ const stored = <T,>(key: string, fallback: T): T => {
   }
 }
 const HAS_GPS = typeof navigator !== 'undefined' && 'geolocation' in navigator
+const ARRIVED_M = 75 // within this of the pin, nudge the crew to finish the trip
 
 export default function App() {
   return (
@@ -131,9 +132,10 @@ function Vehicle() {
     return () => navigator.geolocation.clearWatch(id)
   }, [])
 
-  // keep the screen (and so GPS) on while the page is open
+  // keep the screen (and so GPS) on during a trip; idle on the dashboard it would only drain the battery
+  const onTrip = trip != null
   useEffect(() => {
-    if (!('wakeLock' in navigator)) return
+    if (!onTrip || !('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | null = null
     let alive = true
     const get = () => {
@@ -150,7 +152,7 @@ function Vehicle() {
       document.removeEventListener('visibilitychange', get)
       void lock?.release()
     }
-  }, [])
+  }, [onTrip])
 
   useEffect(() => localStorage.setItem('gp_mileage', JSON.stringify(mileage)), [mileage])
 
@@ -222,8 +224,10 @@ function Vehicle() {
 
   // --- derived --------------------------------------------------------------
   const rainy = !!weather && (weather.rain_mm_h > 0 || !!forecast?.hours.some((h) => (h.precip_probability ?? 0) >= 50))
+  const atDestination = !!trip?.started && !!fix && distanceM(fix, { lat: trip.destination[0], lon: trip.destination[1] }) < ARRIVED_M
   const [tone, text]: [Tone, string] =
     gpsError ? ['red', gpsError]
+      : atDestination ? ['green', 'At the destination · hold the green button']
       : !fix ? ['amber', 'Finding GPS…']
         : (fix.accuracy_m ?? 0) > 50 ? ['amber', `Weak GPS · ±${Math.round(fix.accuracy_m!)} m`]
           : ['green', `GPS locked · ±${Math.round(fix.accuracy_m ?? 0)} m`]
