@@ -73,6 +73,16 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     dest.current = new maplibregl.Marker({ element: destEl, anchor: 'bottom' })
     m.on('dragstart', () => userMove.current())
     m.on('click', (e) => pick.current([e.lngLat.lat, e.lngLat.lng]))
+    // keyboard: arrow keys pan (maplibre), Enter sets the destination under the centre crosshair
+    const canvas = m.getCanvas()
+    canvas.setAttribute('aria-label', 'Map. Arrow keys move it; Enter sets the destination at the centre.')
+    canvas.addEventListener('keydown', (e) => {
+      if (e.key.startsWith('Arrow')) userMove.current() // stop following the vehicle, or the next GPS fix pulls the map back
+      if (e.key === 'Enter') {
+        const c = m.getCenter()
+        pick.current([c.lat, c.lng])
+      }
+    })
     m.on('load', () => {
       for (const id of ['heat', 'alt', 'gap', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
       m.addLayer({ id: 'heat', type: 'line', source: 'heat', paint: { 'line-color': LEVEL_COLOR as never, 'line-width': 3, 'line-opacity': 0.8 } })
@@ -179,8 +189,9 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   }, [ready, showTraffic])
 
   return (
-    <div className="absolute inset-0">
+    <div className="group absolute inset-0">
       <div ref={box} className="size-full" />
+      <span className="pointer-events-none absolute top-1/2 left-1/2 hidden size-8 -translate-1/2 rounded-full border-2 border-red-500 group-has-[canvas:focus-visible]:block" aria-hidden />
       {showTraffic && zoomedOut && (
         <p className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs text-zinc-600 shadow">
           Zoom in to see traffic
