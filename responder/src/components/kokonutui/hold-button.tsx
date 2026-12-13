@@ -119,6 +119,8 @@ interface HoldButtonProps
     VariantProps<typeof holdButtonVariants> {
   /** Idle label. Defaults to a verb that matches the variant. */
   children?: ReactNode;
+  /** Idle icon. Defaults to one that matches the variant (red = trash). */
+  icon?: LucideIcon;
   /** How long (ms) the button has to be held. */
   holdDuration?: number;
   /** Label while holding. */
@@ -164,6 +166,7 @@ function DrawnCheck() {
 export default function HoldButton({
   className,
   variant = "red",
+  icon,
   holdDuration = 1200,
   holdingLabel = "Keep holding",
   completeLabel,
@@ -196,7 +199,7 @@ export default function HoldButton({
   );
 
   const defaults = VARIANT_DEFAULTS[variant ?? "red"];
-  const Icon = defaults.icon;
+  const Icon = icon ?? defaults.icon;
 
   useEffect(() => {
     onHoldCompleteRef.current = onHoldComplete;

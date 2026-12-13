@@ -115,10 +115,12 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
             </DrawerDescription>
           </DrawerHeader>
           <DrawerPanel className="space-y-4">
-            <Stepper step={trip.started ? 2 : 1} showFooter={false} disableStepIndicators indicator="dots" transition="fade" theme="light" frame={false} width="100%">
-              <Step title="Planned" description="Hold the red button to start" />
-              <Step title="En route" description="Hold the green button when you arrive" />
+            <Stepper step={trip.started ? 2 : 1} showFooter={false} disableStepIndicators transition="fade" theme="light" frame={false} width="100%">
+              <Step title="Planned" />
+              <Step title="En route" />
             </Stepper>
+            {/* the Stepper hides descriptions on narrow screens, so the instruction lives here */}
+            <p className="text-sm text-zinc-600">{trip.started ? 'Hold the green button when you arrive.' : 'Hold the red button to start the trip.'}</p>
             {route && best && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">

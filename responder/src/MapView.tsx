@@ -62,7 +62,8 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   })
 
   useEffect(() => {
-    const m = new maplibregl.Map({ container: box.current!, style: STYLE, center: BENGALURU, zoom: 13, attributionControl: { compact: true } })
+    const m = new maplibregl.Map({ container: box.current!, style: STYLE, center: BENGALURU, zoom: 13, attributionControl: false })
+    m.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right') // bottom is covered by the trip panel
     map.current = m
     me.current = new maplibregl.Marker({ element: meEl })
     dest.current = new maplibregl.Marker({ element: destEl, anchor: 'bottom' })
@@ -124,7 +125,8 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
         .then((h) => {
           if (alive) src.setData({
             type: 'FeatureCollection',
-            features: h.segments.map((s) => ({ type: 'Feature', properties: { level: s.level }, geometry: { type: 'LineString', coordinates: lonLat(s.coords) } })),
+            // grey = not enough data; drawn, it would cover every road and hide the real congestion
+            features: h.segments.filter((s) => s.level !== 'grey').map((s) => ({ type: 'Feature', properties: { level: s.level }, geometry: { type: 'LineString', coordinates: lonLat(s.coords) } })),
           })
         })
         .catch(() => {}) // keep the last layer; the job card already badges data problems

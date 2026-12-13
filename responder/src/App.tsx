@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Ambulance, Briefcase, CloudRain, Layers, LocateFixed } from 'lucide-react'
+import { Ambulance, Briefcase, CloudRain, Layers, LocateFixed, MapPinCheck, Siren } from 'lucide-react'
 import { AnimatedCircularProgressBar } from '@/components/ui/animated-circular-progress-bar'
 import { AnimatedShinyText } from '@/components/ui/animated-shiny-text'
 import { Badge } from '@/components/ui/badge'
@@ -229,11 +229,11 @@ function Vehicle() {
 
   const action = !trip ? null
     : trip.started
-      ? { key: 'arrive', label: 'Hold when arrived', done: 'Arrived', variant: 'green' as const, run: () => {
+      ? { key: 'arrive', label: 'Hold on arrival', done: 'Arrived', variant: 'green' as const, icon: MapPinCheck, run: () => {
           clearTrip()
           toastManager.add({ title: 'Arrived', description: 'Trip finished', type: 'success' })
         } }
-      : { key: 'start', label: 'Hold to start trip', done: 'En route', variant: 'red' as const, run: () => setTrip({ ...trip, started: true }) }
+      : { key: 'start', label: 'Hold to start', done: 'En route', variant: 'red' as const, icon: Siren, run: () => setTrip({ ...trip, started: true }) }
 
   const speed = Math.round(fix?.speed_kph ?? 0)
 
@@ -273,6 +273,12 @@ function Vehicle() {
           <FloatingPanelContent className="w-64">
             <FloatingPanelBody className="space-y-3">
               <label className="flex items-center justify-between text-sm">Live traffic<Switch checked={showTraffic} onCheckedChange={setShowTraffic} /></label>
+              {showTraffic && (
+                <p className="flex items-center gap-1.5 text-xs text-zinc-500">
+                  {['bg-green-500', 'bg-yellow-500', 'bg-orange-500', 'bg-red-500'].map((c) => <span key={c} className={`h-1.5 w-4 rounded-full ${c}`} aria-hidden />)}
+                  free → jammed · no-data roads hidden
+                </p>
+              )}
               <label className="flex items-center justify-between text-sm">Alternative routes<Switch checked={showAlt} onCheckedChange={setShowAlt} /></label>
             </FloatingPanelBody>
           </FloatingPanelContent>
@@ -309,6 +315,7 @@ function Vehicle() {
             <HoldButton
               key={action.key}
               variant={action.variant}
+              icon={action.icon}
               completeLabel={action.done}
               onHoldComplete={action.run}
               className="h-14 flex-1 rounded-full text-base"
@@ -341,7 +348,7 @@ function Vehicle() {
                 <p className="text-sm">
                   Now: <strong>{weather.rain_mm_h > 0 ? `${weather.rain_mm_h} mm/h rain` : 'dry'}</strong>
                   {weather.temperature_c != null && ` · ${Math.round(weather.temperature_c)} °C`}
-                  {weather.source === 'mock' && <Badge variant="warning" className="ml-2">Simulated</Badge>}
+                  {(weather.source === 'mock' || weather.source === 'simulated') && <Badge variant="warning" className="ml-2">Simulated</Badge>}
                 </p>
                 {rainy && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Rain expected. Routes avoid flood-prone roads while it rains.</p>}
                 <ul className="divide-y text-sm">
