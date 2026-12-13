@@ -96,10 +96,7 @@ function Vehicle() {
   const [open, setOpen] = useState<'trip' | 'weather' | null>(null)
 
   const lastAccepted = useRef<Fix | null>(null)
-  const fixRef = useRef(fix)
-  useEffect(() => {
-    fixRef.current = fix
-  }, [fix])
+  const fixRef = useRef<Fix | null>(null) // newest fix, set in the GPS callback
 
   const setTrip = useCallback((t: Trip | null) => {
     setTripState(t)
@@ -119,10 +116,13 @@ function Vehicle() {
           heading: heading != null && heading >= 0 && heading < 360 ? heading : null,
           speed_kph: speed != null && speed >= 0 ? Math.min(speed * 3.6, 300) : null,
         }
+        if (fixRef.current && f.t <= fixRef.current.t) return // stale or duplicate
+        // a vague fix (e.g. a laptop's Wi-Fi location) still places the vehicle and plans the route; only mileage needs good fixes
+        fixRef.current = f
+        setFix(f)
         const prev = lastAccepted.current
         if (!acceptFix(prev, f)) return
         lastAccepted.current = f
-        setFix(f)
         setMileage((m) => addMileage(m, prev, f, today()))
       },
       (e) => setGpsError(e.code === e.PERMISSION_DENIED ? 'Location permission denied' : 'No GPS signal'),
