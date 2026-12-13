@@ -25,4 +25,4 @@ def test_app_end_to_end(monkeypatch):
         obs = c.get("/api/traffic/observations", params={"since": since}).json()
         assert set(obs) == {"generated_at", "source", "observations"} and obs["source"] == "mock"
         assert obs["observations"], "mock buses on the synthetic graph should yield segment speeds"
-        assert c.get("/api/vehicles").status_code == 401  # vehicle positions are never public
+        assert c.get("/api/vehicles").status_code == 404  # no dispatcher API: vehicle positions are never served

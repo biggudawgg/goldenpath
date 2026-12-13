@@ -24,21 +24,24 @@ def _best(G, u, v, w):
 
 
 def travel_time_along(G, path_edges, speed_fn, rain_mm_h=0):
-    """path_edges: [(u, v, key)]. Returns (eta_s, per_segment_s); speed looked up at arrival minute."""
+    """path_edges: [(u, v, key)]. Returns (eta_s, per_segment_s); speed looked up at arrival minute.
+    Each segment's time includes its expected stops: a level crossing on it, a signal at its end (graph.mark_delays)."""
     t, per = 0.0, []
     for u, v, k in path_edges:
         d = G[u][v][k]
-        s = d["length"] / (_speed(d, speed_fn, t / 60, rain_mm_h) / 3.6)
+        s = d["length"] / (_speed(d, speed_fn, t / 60, rain_mm_h) / 3.6) + d.get("delay_s", 0.0) + G.nodes[v].get("delay_s", 0.0)
         per.append(s)
         t += s
     return t, per
 
 
-def _path(G, o, d, weight_of):
-    """Dijkstra with per-edge weight_of(data)->float|None; returns [(u,v,key)] or None."""
+def _path(G, o, d, weight_of, node_delay=False):
+    """Dijkstra with per-edge weight_of(data)->float|None, plus each end node's delay_s when weights are seconds
+    (edge delays are weight_of's to add).
+    Returns [(u,v,key)] or None."""
     def w(u, v, ed):
         xs = [x for x in map(weight_of, ed.values()) if x is not None]
-        return min(xs) if xs else None
+        return min(xs) + (G.nodes[v].get("delay_s", 0.0) if node_delay else 0.0) if xs else None
     try:
         nodes = nx.dijkstra_path(G, o, d, weight=w)
     except (nx.NetworkXNoPath, nx.NodeNotFound):
@@ -49,9 +52,11 @@ def _path(G, o, d, weight_of):
 def _score(G, edges, speed_fn, rain):
     eta, _ = travel_time_along(G, edges, speed_fn, rain)
     ds = [G[u][v][k] for u, v, k in edges]
+    ends = [G.nodes[v] for _, v, _ in edges]
     return {"segment_ids": [d["segment_id"] for d in ds],
             "coords": [c for d in ds for c in d["coords"]],
             "eta_s": eta, "distance_m": sum(d["length"] for d in ds),
+            "signals": sum(bool(n.get("signal")) for n in ends), "level_crossings": sum(d.get("crossings", 0) for d in ds),
             "feasible": True, "reasons": []}, ds
 
 
@@ -74,8 +79,8 @@ def find_routes(G, origin_node, dest_node, speed_fn, k=3, avoid_flood=True, rain
                 if block_flood and e["flood_prone"]:
                     return None
                 sid = e["segment_id"]
-                return e["length"] / (_speed(e, speed_fn, 0) / 3.6) * pen.get(sid, 1.0)
-            edges = _path(G, origin_node, dest_node, wt)
+                return e["length"] / (_speed(e, speed_fn, 0) / 3.6) * pen.get(sid, 1.0) + e.get("delay_s", 0.0)
+            edges = _path(G, origin_node, dest_node, wt, node_delay=True)
             if edges is None:
                 break
             ids = [G[u][v][key]["segment_id"] for u, v, key in edges]

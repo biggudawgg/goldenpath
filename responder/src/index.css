@@ -241,3 +241,7 @@
     @apply font-sans;
     }
 }
+/* map attribution: below the header chip, above the side rail (the bottom is covered by the trip panel) */
+.maplibregl-map .maplibregl-ctrl-top-right {
+  top: 4rem;
+}

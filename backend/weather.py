@@ -34,11 +34,14 @@ def _fetch() -> dict:
 
 def parse(payload: dict) -> tuple[dict, list[dict]]:
     cur, h = payload["current"], payload["hourly"]
-    # Open-Meteo "precipitation" is mm over the interval; for a 15-min interval this is treated as mm/h.
-    current = {"timestamp": _utc(cur["time"]), "rain_mm_h": float(cur["precipitation"]),
-               "temperature_c": float(cur["temperature_2m"])}
-    hours = [{"timestamp": _utc(t), "rain_mm_h": float(p), "precip_probability": float(pp), "temperature_c": float(tc)}
-             for t, p, pp, tc in zip(h["time"], h["precipitation"], h["precipitation_probability"], h["temperature_2m"])]
+    num = lambda v: None if v is None else float(v)  # Open-Meteo sends null for values it lacks
+    # current "precipitation" is mm over the preceding interval (15 min): scale to mm/h, or flood avoidance (5 mm/h) fires 4x too late
+    current = {"timestamp": _utc(cur["time"]), "rain_mm_h": float(cur["precipitation"]) * 3600 / (cur.get("interval") or 900),
+               "temperature_c": num(cur.get("temperature_2m"))}
+    # hourly "precipitation" is mm over the preceding hour, already mm/h; an hour without it is skipped, not guessed as dry
+    hours = [{"timestamp": _utc(t), "rain_mm_h": float(p), "precip_probability": num(pp), "temperature_c": num(tc)}
+             for t, p, pp, tc in zip(h["time"], h["precipitation"], h["precipitation_probability"], h["temperature_2m"])
+             if p is not None]
     return current, hours
 
 

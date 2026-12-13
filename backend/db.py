@@ -1,7 +1,7 @@
 """Database schema (SQLAlchemy 2.0). SQLite by default; PostgreSQL via DATABASE_URL. All datetimes are UTC."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import (Boolean, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine)
+from sqlalchemy import Boolean, DateTime, Integer, String, UniqueConstraint, create_engine, delete
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
@@ -68,78 +68,6 @@ class WeatherRecord(Base):
     source: Mapped[str] = mapped_column(String(16))  # open-meteo | mock
 
 
-class User(Base):
-    __tablename__ = "users"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    username: Mapped[str] = mapped_column(String(64), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(256))
-    role: Mapped[str] = mapped_column(String(16))  # responder | dispatcher | admin
-    vehicle_id: Mapped[str | None] = mapped_column(ForeignKey("vehicles.vehicle_id"))  # responders only
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-
-class AuthSession(Base):
-    __tablename__ = "sessions"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 of the bearer token
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
-
-
-class Vehicle(Base):
-    __tablename__ = "vehicles"
-    vehicle_id: Mapped[str] = mapped_column(String(32), primary_key=True)  # e.g. AMB-07
-    type: Mapped[str] = mapped_column(String(16))  # ambulance | fire
-    registration: Mapped[str | None] = mapped_column(String(32))
-    status: Mapped[str] = mapped_column(String(16), default="available")  # available | en_route | busy | offline
-    sharing: Mapped[bool] = mapped_column(Boolean, default=False)
-    lat: Mapped[float | None]
-    lon: Mapped[float | None]
-    heading: Mapped[float | None]
-    speed_kph: Mapped[float | None]
-    accuracy_m: Mapped[float | None]
-    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-
-
-class LocationUpdate(Base):
-    __tablename__ = "location_updates"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    vehicle_id: Mapped[str] = mapped_column(ForeignKey("vehicles.vehicle_id"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    lat: Mapped[float]
-    lon: Mapped[float]
-    accuracy_m: Mapped[float | None]
-    heading: Mapped[float | None]
-    speed_kph: Mapped[float | None]
-    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, index=True)  # device time
-    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-
-class Assignment(Base):
-    """A job a dispatcher gives a vehicle: where to go. Active while cleared_at is null."""
-    __tablename__ = "assignments"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    vehicle_id: Mapped[str] = mapped_column(ForeignKey("vehicles.vehicle_id"), index=True)
-    dest_lat: Mapped[float]
-    dest_lon: Mapped[float]
-    label: Mapped[str] = mapped_column(String(120))
-    note: Mapped[str | None] = mapped_column(String(500))
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-    cleared_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-
-
-class Message(Base):
-    """Dispatcher <-> vehicle crew text message."""
-    __tablename__ = "messages"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    vehicle_id: Mapped[str] = mapped_column(ForeignKey("vehicles.vehicle_id"), index=True)
-    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    body: Mapped[str] = mapped_column(String(500))
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-
 class SourceStatus(Base):
     """Freshness of each data feed: bmtc | weather | traffic_processing."""
     __tablename__ = "source_status"
@@ -166,6 +94,18 @@ def get_db():
     """FastAPI dependency."""
     with SessionLocal() as s:
         yield s
+
+
+KEEP_RAW = timedelta(days=1)  # raw bus fixes: processing reads the last 30 min, corridors the last 15
+KEEP = timedelta(days=30)  # speeds and weather: /api/traffic/observations serves at most 30 days
+
+
+def prune(s):
+    """Delete rows no reader looks at any more, so the database stops growing. Caller commits."""
+    now = utcnow()
+    s.execute(delete(BusObservation).where(BusObservation.timestamp < now - KEEP_RAW))
+    s.execute(delete(SegmentSpeed).where(SegmentSpeed.timestamp < now - KEEP))
+    s.execute(delete(WeatherRecord).where(WeatherRecord.timestamp < now - KEEP))
 
 
 def mark_source(s, name, ok, records=0, error=None, mode=None):

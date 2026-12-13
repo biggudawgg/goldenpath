@@ -26,6 +26,26 @@ SID = D["segment_id"]
 (la1, lo1), (la2, lo2) = D["coords"]
 
 
+KEY = {"X-Service-Key": "test-key"}
+
+
+@pytest.fixture(autouse=True)
+def service_key(monkeypatch):
+    monkeypatch.setattr(config, "SERVICE_KEY", "test-key")
+
+
+def test_watch_needs_the_service_key(monkeypatch):
+    monkeypatch.setattr(traffic, "WATCHED", {})
+    route = {"route_id": "x", "coords": [[12.97, 77.59], [12.96, 77.60]]}
+    assert client.post("/api/traffic/watch", json=route).status_code == 403
+    assert client.post("/api/traffic/watch", json=route, headers={"X-Service-Key": "wrong"}).status_code == 403
+    assert client.post("/api/traffic/watch", json=route, headers=KEY).status_code == 200
+    monkeypatch.setattr(config, "SERVICE_KEY", "")  # no key configured: same-machine callers only
+    assert client.post("/api/traffic/watch", json=route).status_code == 403  # the test client is not loopback
+    local = TestClient(app, client=("127.0.0.1", 5000))
+    assert local.post("/api/traffic/watch", json=route).status_code == 200
+
+
 @pytest.fixture
 def s():
     with db.SessionLocal() as s:
@@ -59,6 +79,17 @@ def test_invalid_pairs_dropped(s):
     ])
     s.commit()
     assert traffic.process_traffic(s) == 0
+
+
+def test_processing_prunes_old_rows(s):
+    now = utcnow()
+    s.add_all([fix("old", 0.2, now - timedelta(days=2)), fix("new", 0.2, now - timedelta(hours=1)),
+               SegmentSpeed(segment_id=SID, timestamp=now - timedelta(days=31), speed_kph=20, n_samples=1, source="live"),
+               SegmentSpeed(segment_id=SID, timestamp=now - timedelta(days=29), speed_kph=20, n_samples=1, source="live")])
+    s.commit()
+    traffic.process_traffic(s)
+    assert [o.bus_id for o in s.scalars(select(BusObservation))] == ["new"]
+    assert len(s.scalars(select(SegmentSpeed)).all()) == 1
 
 
 def test_upsert_idempotent(s):
@@ -99,8 +130,8 @@ def test_live_collect_parses_geoquery_and_falls_back(s, monkeypatch):
 
 def test_watched_route_is_polled_then_expires(s, monkeypatch):
     route = [[12.90 + i * 0.001, 77.60] for i in range(91)]  # ~10 km north-south
-    assert client.post("/api/traffic/watch", json={"route_id": "r1", "coords": [[0, 0], [0, 1]]}).status_code == 422
-    r = client.post("/api/traffic/watch", json={"route_id": "r1", "coords": route})
+    assert client.post("/api/traffic/watch", json={"route_id": "r1", "coords": [[0, 0], [0, 1]]}, headers=KEY).status_code == 422
+    r = client.post("/api/traffic/watch", json={"route_id": "r1", "coords": route}, headers=KEY)
     assert r.status_code == 200 and 4 <= r.json()["points"] <= 6
     asked = []
 
@@ -120,6 +151,15 @@ def test_watched_route_is_polled_then_expires(s, monkeypatch):
     assert (12.90, 77.60) in asked and (12.99, 77.60) in asked  # both ends of the watched route
     traffic.WATCHED["r1"] = (traffic.WATCHED["r1"][0], utcnow() - timedelta(seconds=1))
     assert traffic.watched_points() == [] and "r1" not in traffic.WATCHED
+
+
+def test_full_watch_list_drops_the_oldest(monkeypatch):
+    monkeypatch.setattr(traffic, "WATCHED", {})
+    monkeypatch.setattr(traffic, "MAX_WATCHED", 2)
+    route = [[12.97, 77.59], [12.96, 77.60]]
+    for rid in ("a", "b", "a", "c"):  # re-posting "a" extends it, so "b" expires first
+        assert client.post("/api/traffic/watch", json={"route_id": rid, "coords": route}, headers=KEY).status_code == 200
+    assert set(traffic.WATCHED) == {"a", "c"}
 
 
 def test_observations_endpoint(s):

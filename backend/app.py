@@ -1,4 +1,4 @@
-"""GoldenPath backend (Person 1): BMTC + weather collection, traffic processing, responder GPS, status.
+"""GoldenPath backend (Person 1): BMTC + weather collection, traffic processing, status.
 
 Run: .venv\\Scripts\\python.exe -m uvicorn backend.app:app --port 8000
 API: docs/CONTRACTS.md §1 and §5. Settings: backend/config.py / .env.example.
@@ -12,7 +12,8 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 
-from backend import auth, bmtc, config, db, traffic, vehicles, weather
+from backend import bmtc, config, db, traffic, weather
+from goldenpath.web import harden
 
 log = logging.getLogger("goldenpath.backend")
 
@@ -50,10 +51,10 @@ async def lifespan(app):
         t.cancel()
 
 
-app = FastAPI(title="GoldenPath backend", lifespan=lifespan)
+app = harden(FastAPI(title="GoldenPath backend", lifespan=lifespan))
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"],
                    allow_headers=["Authorization", "Content-Type"])
-for r in (auth.router, vehicles.router, traffic.router, weather.router):
+for r in (traffic.router, weather.router):
     app.include_router(r)
 
 

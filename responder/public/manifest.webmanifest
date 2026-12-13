@@ -1,0 +1,11 @@
+{
+  "name": "GoldenPath · emergency routing",
+  "short_name": "GoldenPath",
+  "description": "Fastest predicted route for ambulance and fire crews in Bengaluru",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f4f5",
+  "theme_color": "#ef4444",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

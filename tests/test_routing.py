@@ -37,6 +37,17 @@ def test_congestion_switches_route():
     assert any("congested" in x for x in rs[0]["reasons"])
 
 
+def test_level_crossing_delays_and_reroutes():
+    G = _fx()
+    G["A"]["B"][0].update(crossings=1, delay_s=45.0)
+    rs = find_routes(G, "A", "D", free)
+    assert rs[0]["segment_ids"] == ["AC", "CD"]  # 400 m longer (36 s) beats a 45 s expected wait
+    assert rs[0]["level_crossings"] == 0 and rs[1]["level_crossings"] == 1
+    eta_plain, _ = travel_time_along(_fx(), [("A", "B", 0), ("B", "D", 0)], free)
+    eta_cross, _ = travel_time_along(G, [("A", "B", 0), ("B", "D", 0)], free)
+    assert eta_cross == eta_plain + 45.0
+
+
 def test_time_dependent():
     G = _fx()
     edges = [("A", "B", 0), ("B", "D", 0)]

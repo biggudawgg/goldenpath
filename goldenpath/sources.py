@@ -30,7 +30,9 @@ def fetch_weather() -> dict:
 
 def watch_route(route_id: str, coords) -> None:
     """Ask the backend to look for BMTC buses along this route (CONTRACTS §1)."""
-    httpx.post(f"{BACKEND}/api/traffic/watch", json={"route_id": route_id, "coords": coords}, timeout=3).raise_for_status()
+    key = os.environ.get("GP_SERVICE_KEY")
+    httpx.post(f"{BACKEND}/api/traffic/watch", json={"route_id": route_id, "coords": coords},
+               headers={"X-Service-Key": key} if key else {}, timeout=3).raise_for_status()
 
 
 def live_enabled() -> bool:
