@@ -3,11 +3,15 @@ import { createPortal } from 'react-dom'
 import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { MapPin, Navigation } from 'lucide-react'
 import { Ripple } from '@/components/ui/ripple'
 import { getHeatmap, type RouteResponse } from './api'
 import type { Fix } from './track'
+
+// maplibre looks for its worker next to its own module file, which bundling moves: point it at the emitted asset
+maplibregl.setWorkerUrl(workerUrl)
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty' // free OSM vector tiles, no key
 const BENGALURU: [number, number] = [77.5946, 12.9716]
