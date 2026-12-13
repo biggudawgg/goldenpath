@@ -11,12 +11,14 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Annotated
 
+import networkx as nx
+import numpy as np
 import pandas as pd
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from goldenpath import graph, prediction, routing, sources
+from goldenpath import graph, hospitals, prediction, routing, sources
 
 log = logging.getLogger("goldenpath")
 HORIZONS = [0, 15, 30, 45, 60]
@@ -91,7 +93,7 @@ def load():
     model = prediction.GraphPredictor()
     model.fit(G, history)
     metrics = prediction.evaluate(G, history)
-    S.update(G=G, seg=graph.segment_index(G), history=history, model=model, routes={},
+    S.update(G=G, seg=graph.segment_index(G), hospitals=_place_hospitals(G, offline), history=history, model=model, routes={},
              metrics={**metrics, "trained_at": sources.now().isoformat(),
                       "data_source": "simulated" if simulated else "historical"})
     refresh()
@@ -261,6 +263,89 @@ def reroute(rid: str, background: BackgroundTasks,
 @app.get("/v1/model/metrics")
 def metrics():
     return S["metrics"]
+
+
+# --- hospitals ------------------------------------------------------------------------------------------------
+
+def _place_hospitals(G, offline):
+    """OSM hospitals snapped to the road graph; ones off the mapped network can't be routed to, so they're dropped."""
+    if G.graph.get("source") != "osm":  # the synthetic grid is not Bengaluru: real hospitals would land on fake roads
+        return []
+    ids = list(G.nodes)
+    ys = np.array([G.nodes[i]["y"] for i in ids])
+    xs = np.array([G.nodes[i]["x"] for i in ids])
+    out = []
+    for h in hospitals.load_osm((xs.min(), ys.min(), xs.max(), ys.max()), offline=offline):
+        dist = graph._hav(h["lat"], h["lon"], ys, xs)
+        i = int(np.argmin(dist))
+        if dist[i] <= MAX_SNAP_M:
+            out.append({**h, "node": ids[i]})
+    log.info("%d hospitals on the road network", len(out))
+    return out
+
+
+_verified_cache = {"mtime": None, "data": {}}
+
+
+def _verified():
+    """People-verified facts, re-read whenever the file changes (no restart after `python -m goldenpath.hospitals`)."""
+    try:
+        m = os.stat(hospitals.VERIFIED).st_mtime
+    except OSError:
+        m = None
+    if m != _verified_cache["mtime"]:
+        _verified_cache.update(mtime=m, data=hospitals.load_verified(hospitals.VERIFIED))
+    return _verified_cache["data"]
+
+
+def _etas_from(G, origin):
+    """Predicted seconds from origin to every node within an hour: one Dijkstra pass, same costs as routing."""
+    def w(u, v, ed):
+        return min(d["length"] / (routing._speed(d, _speed_fn, 0) / 3.6) + d.get("delay_s", 0.0) for d in ed.values()) \
+            + G.nodes[v].get("delay_s", 0.0)
+    return nx.single_source_dijkstra_path_length(G, origin, cutoff=3600, weight=w)
+
+
+def _hospital_out(h, v, etas=None):
+    out = hospitals.merge(h, v.get(h["id"]))
+    e = out["entrance"]  # where the ambulance stops; may be verified while the service runs
+    out["destination"] = [e["lat"], e["lon"]] if e else [h["lat"], h["lon"]]
+    if etas is not None:
+        out["eta_s"] = etas.get(graph.nearest_node(S["G"], *out["destination"]) if e else h["node"])
+    return out
+
+
+@app.get("/v1/hospitals")
+def hospitals_near(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180),
+                   needs: str = "", limit: int = Query(20, ge=1, le=100)):
+    """Hospitals sorted by predicted travel time from (lat, lon); `needs` = comma-separated facilities that must be
+    available (verified, or unverified from OSM: each answer says which)."""
+    want = [n for n in needs.split(",") if n]
+    bad = [n for n in want if n not in hospitals.FACILITIES and n not in hospitals.SCHEMES]
+    if bad:
+        raise HTTPException(422, f"unknown needs {bad}; use {', '.join([*hospitals.FACILITIES, *hospitals.SCHEMES])}")
+    G = S["G"]
+    etas = _etas_from(G, _snap(G, (lat, lon), "Start"))
+    v = _verified()
+    rows = []
+    for h in S["hospitals"]:
+        out = _hospital_out(h, v, etas)
+        facts = {**out["facilities"], **out["schemes"]}
+        if out["eta_s"] is not None and all(facts[n]["available"] is True for n in want):  # None: over an hour away
+            rows.append(out)
+    rows.sort(key=lambda r: r["eta_s"])
+    return {**_meta(), "facilities": hospitals.FACILITIES, "schemes": hospitals.SCHEMES, "hospitals": rows[:limit]}
+
+
+@app.get("/v1/hospitals/{hid}")
+def hospital(hid: str, lat: float | None = Query(None, ge=-90, le=90), lon: float | None = Query(None, ge=-180, le=180)):
+    h = next((h for h in S["hospitals"] if h["id"] == hid), None)
+    if h is None:
+        raise HTTPException(404, "Unknown hospital")
+    if (lat is None) != (lon is None):
+        raise HTTPException(422, "lat and lon go together")
+    etas = _etas_from(S["G"], _snap(S["G"], (lat, lon), "Start")) if lat is not None else None
+    return {**_meta(), "facilities": hospitals.FACILITIES, "schemes": hospitals.SCHEMES, "hospital": _hospital_out(h, _verified(), etas)}
 
 
 @app.get("/v1/segments/nearest")

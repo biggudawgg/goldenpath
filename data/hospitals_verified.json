@@ -1,0 +1,4 @@
+{
+  "_readme": "Facts people checked about hospitals. Edit with python -m goldenpath.hospitals (see docs/HOSPITALS.md). Every entry needs a source and checked_on (YYYY-MM-DD).",
+  "hospitals": {}
+}

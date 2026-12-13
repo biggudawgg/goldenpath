@@ -1,5 +1,6 @@
 """End-to-end: Person 1 backend (mock) -> prediction/routing service -> the JSON the dashboard consumes.
 Offline: synthetic graph, no network."""
+import json
 import os
 
 os.environ["GP_OFFLINE"] = "1"
@@ -81,6 +82,36 @@ def test_route_store_is_bounded(api, monkeypatch):
     api.get(f"/v1/route/{ids[0]}")  # used again: now the newest
     api.post("/v1/route", json={"origin": o, "destination": d})
     assert ids[0] in service.S["routes"] and ids[1] not in service.S["routes"] and len(service.S["routes"]) == 2
+
+
+def test_hospitals_sorted_filtered_and_verified(api, monkeypatch, tmp_path):
+    from goldenpath import hospitals
+    G = service.S["G"]
+    o, d = _corners(api)
+    far = graph_node = max(G.nodes, key=lambda n: G.nodes[n]["y"] + G.nodes[n]["x"])
+    near = min(G.nodes, key=lambda n: abs(G.nodes[n]["y"] - o[0]) + abs(G.nodes[n]["x"] - o[1]) + (n == graph_node))
+    mk = lambda hid, n, **kw: {"id": hid, "name": hid, "lat": G.nodes[n]["y"], "lon": G.nodes[n]["x"], "address": None,
+                               "phone": None, "website": None, "operator_type": None, "beds": None, "emergency": None,
+                               "specialities": [], "entrance": None, "node": n, **kw}
+    monkeypatch.setitem(service.S, "hospitals", [mk("far", far, emergency="yes"), mk("near", near)])
+    vf = tmp_path / "v.json"
+    monkeypatch.setattr(hospitals, "VERIFIED", str(vf))
+    r = api.get("/v1/hospitals", params={"lat": o[0], "lon": o[1]}).json()
+    assert [h["id"] for h in r["hospitals"]] == ["near", "far"] and r["hospitals"][0]["eta_s"] < r["hospitals"][1]["eta_s"]
+    assert r["facilities"]["trauma"] == "Trauma unit" and r["data_source"]
+    only = api.get("/v1/hospitals", params={"lat": o[0], "lon": o[1], "needs": "emergency"}).json()["hospitals"]
+    assert [h["id"] for h in only] == ["far"] and only[0]["facilities"]["emergency"]["status"] == "unverified"
+    assert api.get("/v1/hospitals", params={"lat": o[0], "lon": o[1], "needs": "helipad"}).status_code == 422
+    assert api.get("/v1/hospitals", params={"lat": 28.6, "lon": 77.2}).status_code == 422  # outside coverage
+    # a person verifies: picked up without a restart, and the entrance becomes the destination
+    vf.write_text(json.dumps({"hospitals": {"near": {
+        "facilities": {"emergency": {"available": True, "source": "called", "checked_on": "2026-12-13"}},
+        "entrance": {"lat": d[0], "lon": d[1], "source": "visit", "checked_on": "2026-12-13"}}}}))
+    h = api.get("/v1/hospitals/near", params={"lat": o[0], "lon": o[1]}).json()["hospital"]
+    assert h["facilities"]["emergency"]["status"] == "verified" and h["destination"] == [d[0], d[1]]
+    assert h["eta_s"] > r["hospitals"][0]["eta_s"]  # now routed to the far-corner entrance
+    assert api.get("/v1/hospitals/nope").status_code == 404
+    assert api.get("/v1/hospitals/near", params={"lat": o[0]}).status_code == 422
 
 
 def test_route_registers_watch_with_backend(api, monkeypatch):

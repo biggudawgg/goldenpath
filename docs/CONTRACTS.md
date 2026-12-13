@@ -74,6 +74,23 @@ Re-evaluates the stored request against the latest data. Same body as `POST /v1/
 `"changed": true|false, "previous_best_route_id": "..."`.
 Optional `from_lat`/`from_lon` (both or neither): re-plan from the vehicle's current position; the request keeps its id. `changed` is false while the new best route is just the rest of the previous one.
 
+### `GET /v1/hospitals?lat=&lon=&needs=emergency,trauma&limit=20`
+Hospitals sorted by predicted travel time (`eta_s`, same costs as routing) from `lat,lon`. `needs` keeps only hospitals where every listed facility (`emergency`, `trauma`, `cardiac`, `stroke`, `burns`, `paediatric`, `maternity`) or scheme (`pmjay`) is available, verified or unverified. 422 for an unknown need or a start outside coverage. Hospitals over an hour away are left out.
+```json
+{"generated_at": "...", "data_source": "...", "stale": false,
+ "facilities": {"trauma": "Trauma unit", ...}, "schemes": {"pmjay": "Accepts PM-JAY (Ayushman Bharat)"},
+ "hospitals": [{"id": "way-123", "name": "...", "lat": 12.97, "lon": 77.6, "address": "..."|null, "website": ...,
+   "operator_type": "private"|null, "beds_total": null, "osm_specialities": ["cardiology"],
+   "facilities": {"trauma": <Fact>, ...}, "schemes": {"pmjay": <Fact>},
+   "entrance": {"lat", "lon", "status", "source", "checked_on", "checked_by"}|null,
+   "phone": {"number", "status", "source", "checked_on"}|null,
+   "destination": [lat, lon], "eta_s": 174.2, "verified_count": 0}]}
+```
+`<Fact>` = `{"available": true|false|null, "status": "verified"|"unverified"|"unknown", "source", "checked_on", "checked_by"}`. `destination` is the entrance if known, else the hospital's position: route there. See docs/HOSPITALS.md for the sources.
+
+### `GET /v1/hospitals/{id}?lat=&lon=`
+`{..., "hospital": <same record>}`; `eta_s` only with `lat`/`lon`. 404 unknown id.
+
 ### `GET /v1/model/metrics`
 `{"baseline": {"mae_kph": 0, "rmse_kph": 0}, "model": {...}, "trained_at": "...", "data_source": "..."}`
 
