@@ -346,7 +346,7 @@ function Vehicle() {
             {weather ? (
               <>
                 <p className="text-sm">
-                  Now: <strong>{weather.rain_mm_h > 0 ? `${weather.rain_mm_h} mm/h rain` : 'dry'}</strong>
+                  Now: <strong>{weather.rain_mm_h > 0 ? `${weather.rain_mm_h.toFixed(1)} mm/h rain` : 'dry'}</strong>
                   {weather.temperature_c != null && ` · ${Math.round(weather.temperature_c)} °C`}
                   {(weather.source === 'mock' || weather.source === 'simulated') && <Badge variant="warning" className="ml-2">Simulated</Badge>}
                 </p>
@@ -355,7 +355,7 @@ function Vehicle() {
                   {forecast?.hours.map((h) => (
                     <li key={h.timestamp} className="flex justify-between py-2">
                       <span>{new Date(h.timestamp).toLocaleTimeString(undefined, { hour: 'numeric' })}</span>
-                      <span className="tabular-nums">{h.rain_mm_h} mm/h · {h.precip_probability ?? '–'}%</span>
+                      <span className="tabular-nums">{h.rain_mm_h.toFixed(1)} mm/h · {h.precip_probability ?? '–'}%</span>
                     </li>
                   ))}
                 </ul>
