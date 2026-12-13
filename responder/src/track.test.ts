@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceptFix, addMileage, distanceM, type Fix } from './track'
+import { acceptFix, addMileage, bearingDeg, compass, distanceM, type Fix } from './track'
 
 const fix = (lat: number, lon: number, t: number, accuracy_m: number | null = 5): Fix =>
   ({ lat, lon, t, accuracy_m, heading: null, speed_kph: null })
@@ -18,6 +18,13 @@ describe('track', () => {
     expect(acceptFix(A, fix(A.lat, A.lon, 0))).toBe(false) // same time
     expect(acceptFix(A, fix(A.lat + NORTH_100M, A.lon, 10_000))).toBe(true) // 36 km/h
     expect(acceptFix(A, fix(A.lat + 10 * NORTH_100M, A.lon, 10_000))).toBe(false) // 360 km/h
+  })
+
+  it('gives a compass direction', () => {
+    expect(compass(bearingDeg(A, fix(A.lat + 0.01, A.lon, 0)))).toBe('N')
+    expect(compass(bearingDeg(A, fix(A.lat, A.lon + 0.01, 0)))).toBe('E')
+    expect(compass(bearingDeg(A, fix(A.lat - 0.01, A.lon - 0.01, 0)))).toBe('SW')
+    expect(compass(359)).toBe('N')
   })
 
   it('adds mileage, ignores jitter, resets each day', () => {

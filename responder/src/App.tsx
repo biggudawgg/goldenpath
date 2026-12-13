@@ -18,7 +18,7 @@ import { HospitalList, HospitalPanel } from './Hospitals'
 import { Patient } from './Patient'
 import { MapView } from './MapView'
 import { TripSheet } from './TripSheet'
-import { acceptFix, addMileage, distanceM, type Fix, type Mileage } from './track'
+import { acceptFix, addMileage, bearingDeg, compass, distanceM, type Fix, type Mileage } from './track'
 
 const today = () => new Date().toLocaleDateString('en-CA')
 const stored = <T,>(key: string, fallback: T): T => {
@@ -116,6 +116,8 @@ function Vehicle() {
   const [labels, setLabels] = useState<HospitalLabels | null>(null)
   const [hospitals, setHospitals] = useState<Hospital[] | null>(null)
   const [hospitalError, setHospitalError] = useState<string | null>(null)
+  const [hospitalsOffline, setHospitalsOffline] = useState(false)
+  const [online, setOnline] = useState(() => navigator.onLine)
   const [selected, setSelected] = useState<Hospital | null>(null)
   const [anchor, setAnchor] = useState<Fix | null>(null) // where the hospital list was measured from
 
@@ -216,7 +218,11 @@ function Vehicle() {
       } catch (e) {
         if (!alive) return
         // 4xx: this destination can't be routed, retrying won't help
-        setRouteError(e instanceof HttpError && e.status < 500 ? e.message : 'Route unavailable, retrying…')
+        const f = fixRef.current
+        if (!navigator.onLine && f) { // no signal: the server can't route, but direction and distance still help
+          const to = { lat: trip.destination[0], lon: trip.destination[1] }
+          setRouteError(`No signal: no live route. Destination ${(distanceM(f, to) / 1000).toFixed(1)} km ${compass(bearingDeg(f, to))} in a straight line.`)
+        } else setRouteError(e instanceof HttpError && e.status < 500 ? e.message : 'Route unavailable, retrying…')
       }
     }
     void run()
@@ -228,6 +234,17 @@ function Vehicle() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId, hasFix])
 
+  useEffect(() => {
+    const on = () => setOnline(true)
+    const off = () => setOnline(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [])
+
   // --- hospitals: nearest by predicted time, re-measured after 1 km or 5 min --------------------------------
   useEffect(() => localStorage.setItem('gp_needs', JSON.stringify(needs)), [needs])
   useEffect(() => {
@@ -238,6 +255,7 @@ function Vehicle() {
         if (!alive) return
         setLabels({ facilities: r.facilities, schemes: r.schemes })
         setHospitals(r.hospitals)
+        setHospitalsOffline(!!r.offline)
         setHospitalError(null)
       },
       (e) => alive && setHospitalError(e instanceof HttpError && e.status < 500 ? e.message : 'Hospitals unavailable, retrying…'),
@@ -295,6 +313,7 @@ function Vehicle() {
   const [tone, text]: [Tone, string] =
     gpsError ? ['red', gpsError]
       : atDestination ? ['green', 'At the destination · hold the green button']
+      : !online ? ['amber', 'No signal · map and hospitals from last time']
       : !fix ? ['amber', 'Finding GPS…']
         : (fix.accuracy_m ?? 0) > 50 ? ['amber', `Weak GPS · ±${Math.round(fix.accuracy_m!)} m`]
           : ['green', `GPS locked · ±${Math.round(fix.accuracy_m ?? 0)} m`]
@@ -427,6 +446,7 @@ function Vehicle() {
         labels={labels}
         hospitals={hospitals}
         error={!anchor ? 'Waiting for GPS to find hospitals near you' : hospitalError}
+        offline={hospitalsOffline}
         needs={needs}
         onNeeds={(n) => {
           setNeeds(n)
@@ -454,6 +474,7 @@ function Vehicle() {
                   Now: <strong>{weather.rain_mm_h > 0 ? `${weather.rain_mm_h.toFixed(1)} mm/h rain` : 'dry'}</strong>
                   {weather.temperature_c != null && ` · ${Math.round(weather.temperature_c)} °C`}
                   {(weather.source === 'mock' || weather.source === 'simulated') && <Badge variant="warning" className="ml-2">Simulated</Badge>}
+                  {weather.offline && <Badge variant="warning" className="ml-2">Saved, no signal</Badge>}
                 </p>
                 {rainy && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Rain expected. Routes avoid flood-prone roads while it rains.</p>}
                 <ul className="divide-y text-sm">

@@ -46,3 +46,16 @@ Install: `winget install CaddyServer.Caddy`. Then, from the repo root:
 | Prediction service | CORS only for `GP_CORS_ORIGINS` |
 
 Still open: no auth on the read-only APIs (routes, hospitals, weather, traffic), so anyone can query them, within the rate limit. Per-vehicle device keys would close that.
+
+## Offline (no signal)
+
+The production build registers `responder/public/sw.js`, a service worker:
+
+| What | Offline behaviour |
+|---|---|
+| The app and its files | opens with no signal |
+| Map tiles already viewed | shown (up to 3,000 kept) |
+| Last hospital list and weather | shown, marked "saved / no signal" |
+| Routes and live traffic | not cached: stale traffic shown as current would mislead. A trip shows the straight-line distance and direction instead |
+
+Crews can also "Add to home screen" (`manifest.webmanifest`). Bump `VERSION` in `sw.js` when its caching rules change, so old caches are dropped.

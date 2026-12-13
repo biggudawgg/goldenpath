@@ -5,7 +5,7 @@ const PREDICT = (import.meta.env.VITE_PREDICTION_URL ?? 'http://localhost:8001')
 
 /** Where this vehicle is going. Chosen by the crew on the map, kept in localStorage. */
 export type Trip = { destination: [number, number]; label: string; started: boolean; created_at: string; hospital_id?: string }
-export type Weather = { timestamp: string; rain_mm_h: number; temperature_c: number | null; source: string }
+export type Weather = { timestamp: string; rain_mm_h: number; temperature_c: number | null; source: string; offline?: boolean }
 export type Forecast = { source: string; hours: { timestamp: string; rain_mm_h: number; precip_probability: number | null }[] }
 export type Route = {
   route_id: string; eta_s: number; distance_m: number; extra_time_s: number
@@ -33,7 +33,10 @@ async function req<T>(url: string, init: RequestInit = {}): Promise<T> {
     const detail = await r.json().then((b) => b?.detail, () => null)
     throw new HttpError(r.status, typeof detail === 'string' ? detail : `HTTP ${r.status}`)
   }
-  return r.json() as Promise<T>
+  const body = await r.json()
+  // the service worker answered from its cache (no signal): say so on screen
+  if (r.headers.get('x-gp-offline') && body && typeof body === 'object') body.offline = true
+  return body as T
 }
 
 export const getWeather = () => req<Weather>(`${BACKEND}/api/weather/current`)
@@ -62,7 +65,7 @@ export type Hospital = {
 export type HospitalLabels = { facilities: Record<string, string>; schemes: Record<string, string> }
 
 export const getHospitals = (at: [number, number], needs: string[], limit = 30) =>
-  req<HospitalLabels & { data_source: string; stale: boolean; hospitals: Hospital[] }>(
+  req<HospitalLabels & { data_source: string; stale: boolean; hospitals: Hospital[]; offline?: boolean }>(
     `${PREDICT}/v1/hospitals?lat=${at[0]}&lon=${at[1]}&limit=${limit}&needs=${needs.join(',')}`)
 
 export const getHospital = (id: string, at: [number, number] | null) =>

@@ -69,7 +69,7 @@ export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHos
   const [listening, setListening] = useState(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [manual, setManual] = useState<Partial<Record<ConditionKey, boolean>>>({})
-  const [result, setResult] = useState<{ nearest: Hospital | null; best: Hospital | null; needs: string[]; labels: HospitalLabels } | null>(null)
+  const [result, setResult] = useState<{ nearest: Hospital | null; best: Hospital | null; needs: string[]; labels: HospitalLabels; offline: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const rec = useRef<Recognition | null>(null)
@@ -112,7 +112,7 @@ export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHos
         getHospitals(at, ['emergency'], 1),
         needs.length ? getHospitals(at, needs, 1) : Promise.resolve(null),
       ])
-      setResult({ nearest: near.hospitals[0] ?? null, best: best?.hospitals[0] ?? null, needs, labels: { facilities: near.facilities, schemes: near.schemes } })
+      setResult({ nearest: near.hospitals[0] ?? null, best: best?.hospitals[0] ?? null, needs, labels: { facilities: near.facilities, schemes: near.schemes }, offline: !!near.offline })
     } catch (e) {
       setError(e instanceof HttpError && e.status < 500 ? e.message : 'Hospitals unavailable. Try again.')
     } finally {
@@ -196,6 +196,11 @@ export function Patient({ open, onOpenChange, at, labels: knownLabels, onOpenHos
 
           {result && labels && (
             <div className="space-y-2">
+              {result.offline && (
+                <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                  No signal: suggestions come from your last saved hospital list and may not fit this patient or place. Call ahead.
+                </p>
+              )}
               {result.best && result.best.id !== result.nearest?.id && (
                 <Option title={`Best for: ${active.map((k) => CONDITIONS[k].label).join(', ')}`} h={result.best} needs={result.needs} labels={labels}
                   onOpen={() => onOpenHospital(result.best!)} onRoute={() => onRoute(result.best!)} />

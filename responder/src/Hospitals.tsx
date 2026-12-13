@@ -50,12 +50,13 @@ type ListProps = {
   labels: HospitalLabels | null
   hospitals: Hospital[] | null
   error: string | null
+  offline: boolean
   needs: string[]
   onNeeds: (n: string[]) => void
   onSelect: (h: Hospital) => void
 }
 
-export function HospitalList({ open, onOpenChange, labels, hospitals, error, needs, onNeeds, onSelect }: ListProps) {
+export function HospitalList({ open, onOpenChange, labels, hospitals, error, offline, needs, onNeeds, onSelect }: ListProps) {
   const toggle = (k: string) => onNeeds(needs.includes(k) ? needs.filter((n) => n !== k) : [...needs, k])
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
@@ -80,6 +81,7 @@ export function HospitalList({ open, onOpenChange, labels, hospitals, error, nee
               ))}
             </div>
           )}
+          {offline && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No signal: this is the list from your last connection. Travel times may be out of date.</p>}
           {needs.length > 0 && <p className="text-xs text-zinc-500">Showing hospitals where every selected facility is listed (verified or not). Unchecked hospitals are hidden.</p>}
           {error ? <p role="alert" className="text-sm text-red-600">{error}</p>
             : !hospitals ? <p className="flex items-center gap-2 text-sm text-zinc-500"><Spinner /> Finding hospitals…</p>

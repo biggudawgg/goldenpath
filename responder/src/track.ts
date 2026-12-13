@@ -37,3 +37,13 @@ export function addMileage(total: Mileage, prev: Fix | null, next: Fix, day: str
   const d = distanceM(prev, next)
   return d > Math.max(10, next.accuracy_m ?? 0) ? { day, m: base.m + d } : base
 }
+
+/** Initial compass bearing from a to b, degrees clockwise from north. */
+export function bearingDeg(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180
+  const y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r)
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r)
+  return ((Math.atan2(y, x) / r) + 360) % 360
+}
+
+export const compass = (deg: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8]
