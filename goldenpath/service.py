@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from goldenpath import graph, hospitals, prediction, routing, sources
+from goldenpath.web import harden
 
 log = logging.getLogger("goldenpath")
 HORIZONS = [0, 15, 30, 45, 60]
@@ -116,7 +117,7 @@ async def lifespan(app):
     task.cancel()
 
 
-app = FastAPI(title="GoldenPath prediction & routing", lifespan=lifespan)
+app = harden(FastAPI(title="GoldenPath prediction & routing", lifespan=lifespan))
 # shortcut: open CORS for the demo, restrict to the dashboard origin before deployment
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

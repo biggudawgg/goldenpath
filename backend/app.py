@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 
 from backend import bmtc, config, db, traffic, weather
+from goldenpath.web import harden
 
 log = logging.getLogger("goldenpath.backend")
 
@@ -50,7 +51,7 @@ async def lifespan(app):
         t.cancel()
 
 
-app = FastAPI(title="GoldenPath backend", lifespan=lifespan)
+app = harden(FastAPI(title="GoldenPath backend", lifespan=lifespan))
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"],
                    allow_headers=["Authorization", "Content-Type"])
 for r in (traffic.router, weather.router):
