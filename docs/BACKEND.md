@@ -6,7 +6,7 @@ Person 1's backend: BMTC bus positions, weather, traffic processing, and status.
 
 1. BMTC collector runs every `BMTC_POLL_S` (default 30 s) and writes `bus_observations`.
 2. Weather collector runs every `WEATHER_POLL_S` (default 600 s) and writes `weather_records`.
-3. Traffic processing runs every `PROCESS_POLL_S` (default 60 s), map-matches bus positions to segments and writes `segment_speeds`.
+3. Traffic processing runs every `PROCESS_POLL_S` (default 60 s), map-matches bus positions to segments and writes `segment_speeds`. It also deletes raw bus positions older than 1 day, and speeds and weather older than 30 days (`db.prune`), so the database stays a fixed size.
 4. All tables live in SQLite (default) or PostgreSQL (`DATABASE_URL`), read and written through SQLAlchemy.
 5. FastAPI (`backend.app:app`) serves the API. The prediction service pulls CONTRACTS §1 from it (`GP_BACKEND_URL`).
 

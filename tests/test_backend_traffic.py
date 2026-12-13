@@ -61,6 +61,17 @@ def test_invalid_pairs_dropped(s):
     assert traffic.process_traffic(s) == 0
 
 
+def test_processing_prunes_old_rows(s):
+    now = utcnow()
+    s.add_all([fix("old", 0.2, now - timedelta(days=2)), fix("new", 0.2, now - timedelta(hours=1)),
+               SegmentSpeed(segment_id=SID, timestamp=now - timedelta(days=31), speed_kph=20, n_samples=1, source="live"),
+               SegmentSpeed(segment_id=SID, timestamp=now - timedelta(days=29), speed_kph=20, n_samples=1, source="live")])
+    s.commit()
+    traffic.process_traffic(s)
+    assert [o.bus_id for o in s.scalars(select(BusObservation))] == ["new"]
+    assert len(s.scalars(select(SegmentSpeed)).all()) == 1
+
+
 def test_upsert_idempotent(s):
     t = utcnow() - timedelta(minutes=5)
     s.add_all([fix("b", 0.2, t), fix("b", 0.4, t + timedelta(seconds=20))])

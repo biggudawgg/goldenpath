@@ -1,7 +1,7 @@
 """Database schema (SQLAlchemy 2.0). SQLite by default; PostgreSQL via DATABASE_URL. All datetimes are UTC."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import Boolean, DateTime, Integer, String, UniqueConstraint, create_engine, delete
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
@@ -94,6 +94,18 @@ def get_db():
     """FastAPI dependency."""
     with SessionLocal() as s:
         yield s
+
+
+KEEP_RAW = timedelta(days=1)  # raw bus fixes: processing reads the last 30 min, corridors the last 15
+KEEP = timedelta(days=30)  # speeds and weather: /api/traffic/observations serves at most 30 days
+
+
+def prune(s):
+    """Delete rows no reader looks at any more, so the database stops growing. Caller commits."""
+    now = utcnow()
+    s.execute(delete(BusObservation).where(BusObservation.timestamp < now - KEEP_RAW))
+    s.execute(delete(SegmentSpeed).where(SegmentSpeed.timestamp < now - KEEP))
+    s.execute(delete(WeatherRecord).where(WeatherRecord.timestamp < now - KEEP))
 
 
 def mark_source(s, name, ok, records=0, error=None, mode=None):

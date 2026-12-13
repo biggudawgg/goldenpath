@@ -121,6 +121,7 @@ def process_traffic(s: Session, since_minutes: int = 30) -> int:
             row.source = "mock" if "mock" in g["src"] else "live"
             s.add(row)
         mode = "mock" if any("mock" in g["src"] for g in agg.values()) else "live"
+        db.prune(s)
         db.mark_source(s, "traffic_processing", True, len(agg), mode=mode)
         s.commit()
         return len(agg)
