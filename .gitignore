@@ -12,3 +12,4 @@ graphify-out/
 # design reference screenshot (third-party work, not ours to publish)
 WhatsApp Image *.jpeg
 /responder/README.md
+logs/

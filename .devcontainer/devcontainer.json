@@ -1,0 +1,12 @@
+{
+  "name": "GoldenPath services",
+  "image": "mcr.microsoft.com/devcontainers/python:3.14",
+  "hostRequirements": { "memory": "4gb" },
+  "postCreateCommand": "pip install -r requirements.txt",
+  "postStartCommand": "bash deploy/codespace-start.sh",
+  "forwardPorts": [8000, 8001],
+  "portsAttributes": {
+    "8000": { "label": "backend (/api)", "onAutoForward": "silent" },
+    "8001": { "label": "prediction (/v1)", "onAutoForward": "silent" }
+  }
+}
