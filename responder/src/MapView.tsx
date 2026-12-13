@@ -41,9 +41,11 @@ type Props = {
   destination: [number, number] | null
   showTraffic: boolean
   showAlternatives: boolean
+  /** Map tapped (not dragged) at [lat, lon]. */
+  onPick: (at: [number, number]) => void
 }
 
-export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives }: Props) {
+export function MapView({ fix, follow, onUserMove, route, destination, showTraffic, showAlternatives, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const [ready, setReady] = useState(false)
@@ -53,7 +55,11 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   const me = useRef<maplibregl.Marker | null>(null)
   const dest = useRef<maplibregl.Marker | null>(null)
   const userMove = useRef(onUserMove)
-  userMove.current = onUserMove
+  const pick = useRef(onPick)
+  useEffect(() => {
+    userMove.current = onUserMove
+    pick.current = onPick
+  })
 
   useEffect(() => {
     const m = new maplibregl.Map({ container: box.current!, style: STYLE, center: BENGALURU, zoom: 13, attributionControl: { compact: true } })
@@ -61,6 +67,7 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     me.current = new maplibregl.Marker({ element: meEl })
     dest.current = new maplibregl.Marker({ element: destEl, anchor: 'bottom' })
     m.on('dragstart', () => userMove.current())
+    m.on('click', (e) => pick.current([e.lngLat.lat, e.lngLat.lng]))
     m.on('load', () => {
       for (const id of ['heat', 'alt', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
       m.addLayer({ id: 'heat', type: 'line', source: 'heat', paint: { 'line-color': LEVEL_COLOR as never, 'line-width': 3, 'line-opacity': 0.8 } })
@@ -103,7 +110,6 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     const src = m.getSource('heat') as GeoJSONSource
     if (!showTraffic) {
       src.setData(EMPTY)
-      setZoomedOut(false)
       return
     }
     let alive = true
@@ -136,7 +142,7 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
   return (
     <div className="absolute inset-0">
       <div ref={box} className="size-full" />
-      {zoomedOut && (
+      {showTraffic && zoomedOut && (
         <p className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs text-zinc-600 shadow">
           Zoom in to see traffic
         </p>

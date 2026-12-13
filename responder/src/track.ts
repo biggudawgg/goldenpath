@@ -1,4 +1,4 @@
-// GPS fix handling for the responder phone: filtering, send throttle, offline queue, daily mileage. No DOM, unit-tested.
+// GPS fix handling for the vehicle page: filtering and daily mileage. No DOM, unit-tested.
 
 export type Fix = {
   lat: number
@@ -11,9 +11,6 @@ export type Fix = {
 
 const MAX_ACCURACY_M = 100
 const MAX_KPH = 200
-export const SEND_EVERY_MS = 5000
-export const SEND_EVERY_M = 25
-export const QUEUE_MAX = 500
 
 export function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const r = Math.PI / 180
@@ -29,39 +26,6 @@ export function acceptFix(prev: Fix | null, next: Fix): boolean {
   if (!prev) return true
   if (next.t <= prev.t) return false // stale or duplicate
   return (distanceM(prev, next) / ((next.t - prev.t) / 1000)) * 3.6 <= MAX_KPH
-}
-
-/** Send a fix every SEND_EVERY_MS, or sooner once the vehicle has moved SEND_EVERY_M. */
-export function shouldSend(lastSent: Fix | null, next: Fix): boolean {
-  return !lastSent || next.t - lastSent.t >= SEND_EVERY_MS || distanceM(lastSent, next) >= SEND_EVERY_M
-}
-
-/** Fixes waiting to be uploaded, oldest first. Keeps the newest QUEUE_MAX when offline for long. */
-export class Outbox {
-  items: Fix[] = []
-  private busy = false
-
-  push(f: Fix) {
-    this.items.push(f)
-    if (this.items.length > QUEUE_MAX) this.items.splice(0, this.items.length - QUEUE_MAX)
-  }
-
-  /** Upload in order; stop at the first failure so nothing is skipped. True if the queue emptied, null if a flush is already running. */
-  async flush(send: (f: Fix) => Promise<void>): Promise<boolean | null> {
-    if (this.busy) return null
-    this.busy = true
-    try {
-      while (this.items.length) {
-        await send(this.items[0])
-        this.items.shift()
-      }
-      return true
-    } catch {
-      return false
-    } finally {
-      this.busy = false
-    }
-  }
 }
 
 export type Mileage = { day: string; m: number }

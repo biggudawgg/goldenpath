@@ -1,23 +1,23 @@
 import { useEffect, useState } from 'react'
-import { Calendar, Clock, Crosshair, MapPin, Route as RouteIcon } from 'lucide-react'
+import { Calendar, Clock, Crosshair, MapPin, Route as RouteIcon, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { BlurFade } from '@/components/ui/blur-fade'
 import { BorderBeam } from '@/components/ui/border-beam'
 import { Drawer, DrawerDescription, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from '@/components/ui/drawer'
 import { NumberTicker } from '@/components/ui/number-ticker'
 import Stepper, { Step } from '@/components/Stepper'
-import type { Assignment, RouteResponse, VehicleStatus } from './api'
+import type { RouteResponse, Trip } from './api'
 import type { Fix } from './track'
 
 type Props = {
-  assignment: Assignment | null
+  trip: Trip | null
   route: RouteResponse | null
   routeError: string | null
   routeVersion: number
-  status: VehicleStatus
   fix: Fix | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCancel: () => void
 }
 
 /** Contract rule: badge anything that isn't fresh live data. */
@@ -35,17 +35,16 @@ function useNow(everyMs: number) {
   return now
 }
 
-export function JobSheet({ assignment, route, routeError, routeVersion, status, fix, open, onOpenChange }: Props) {
+export function TripSheet({ trip, route, routeError, routeVersion, fix, open, onOpenChange, onCancel }: Props) {
   const now = useNow(30_000)
-  const step = !assignment ? 1 : status === 'en_route' ? 2 : 1
 
-  if (!assignment) {
+  if (!trip) {
     return (
       <section className="rounded-2xl bg-white p-4 shadow-lg" aria-label="Current position">
         <div className="flex items-center gap-3">
           <span className="grid size-9 place-items-center rounded-full bg-blue-50 text-blue-600"><MapPin className="size-5" aria-hidden /></span>
           <div>
-            <p className="font-semibold">No active job</p>
+            <p className="font-semibold">Tap the map to choose a destination</p>
             <p className="flex items-center gap-3 text-xs text-zinc-500">
               <span className="flex items-center gap-1"><Calendar className="size-3.5" aria-hidden />{now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' })}</span>
               <span className="flex items-center gap-1"><Clock className="size-3.5" aria-hidden />{now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
@@ -64,53 +63,62 @@ export function JobSheet({ assignment, route, routeError, routeVersion, status, 
   return (
     <>
       <BlurFade key={routeVersion} duration={0.3}>
-        <button
-          type="button"
-          onClick={() => onOpenChange(true)}
-          className="relative w-full overflow-hidden rounded-2xl bg-white p-4 text-left shadow-lg"
-          aria-label={`Job: ${assignment.label}. Open details`}
-        >
-          <BorderBeam size={80} duration={6} colorFrom="#ef4444" colorTo="#3b82f6" />
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-medium tracking-wide text-red-600 uppercase">Active job</p>
-              <p className="truncate font-semibold">{assignment.label}</p>
+        <div className="relative overflow-hidden rounded-2xl bg-white shadow-lg">
+          {trip.started && <BorderBeam size={80} duration={6} colorFrom="#ef4444" colorTo="#3b82f6" />}
+          <button
+            type="button"
+            onClick={() => onOpenChange(true)}
+            className="w-full p-4 text-left"
+            aria-label={`Trip to ${trip.label}. Open details`}
+          >
+            <div className="flex items-start justify-between gap-3 pr-8">
+              <div className="min-w-0">
+                <p className="text-xs font-medium tracking-wide text-red-600 uppercase">{trip.started ? 'En route' : 'Route preview'}</p>
+                <p className="truncate font-semibold">{trip.label}</p>
+              </div>
+              {route && <DataBadge route={route} />}
             </div>
-            {route && <DataBadge route={route} />}
-          </div>
-          <div className="mt-3 flex items-end gap-6">
-            <div>
-              <p className="text-xs text-zinc-500">ETA</p>
-              <p className="text-2xl font-semibold tabular-nums">
-                {best ? <NumberTicker value={Math.max(1, Math.round(best.eta_s / 60))} /> : '–'} <span className="text-sm font-normal text-zinc-500">min</span>
-              </p>
+            <div className="mt-3 flex items-end gap-6">
+              <div>
+                <p className="text-xs text-zinc-500">ETA</p>
+                <p className="text-2xl font-semibold tabular-nums">
+                  {best ? <NumberTicker value={Math.max(1, Math.round(best.eta_s / 60))} /> : '–'} <span className="text-sm font-normal text-zinc-500">min</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-zinc-500">Distance</p>
+                <p className="text-2xl font-semibold tabular-nums">
+                  {best ? <NumberTicker value={best.distance_m / 1000} decimalPlaces={1} /> : '–'} <span className="text-sm font-normal text-zinc-500">km</span>
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-zinc-500">Distance</p>
-              <p className="text-2xl font-semibold tabular-nums">
-                {best ? <NumberTicker value={best.distance_m / 1000} decimalPlaces={1} /> : '–'} <span className="text-sm font-normal text-zinc-500">km</span>
-              </p>
-            </div>
-          </div>
-          {routeError && <p role="alert" className="mt-2 text-xs text-red-600">{routeError}</p>}
-        </button>
+            {routeError && <p role="alert" className="mt-2 text-xs text-red-600">{routeError}</p>}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-zinc-100 text-zinc-600"
+            aria-label="Cancel trip"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        </div>
       </BlurFade>
 
       <Drawer open={open} onOpenChange={onOpenChange}>
         <DrawerPopup showBar>
           <DrawerHeader>
-            <DrawerTitle>{assignment.label}</DrawerTitle>
+            <DrawerTitle>{trip.label}</DrawerTitle>
             <DrawerDescription>
-              Assigned {new Date(assignment.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} ·{' '}
-              {assignment.destination[0].toFixed(5)}, {assignment.destination[1].toFixed(5)}
+              Set {new Date(trip.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} ·{' '}
+              {trip.destination[0].toFixed(5)}, {trip.destination[1].toFixed(5)}
             </DrawerDescription>
           </DrawerHeader>
           <DrawerPanel className="space-y-4">
-            <Stepper step={step} showFooter={false} disableStepIndicators indicator="dots" transition="fade" theme="light" frame={false} width="100%">
-              <Step title="Assigned" description="Hold the red button to start" />
-              <Step title="En route" description="Hold the red button when you arrive" />
+            <Stepper step={trip.started ? 2 : 1} showFooter={false} disableStepIndicators indicator="dots" transition="fade" theme="light" frame={false} width="100%">
+              <Step title="Planned" description="Hold the red button to start" />
+              <Step title="En route" description="Hold the green button when you arrive" />
             </Stepper>
-            {assignment.note && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{assignment.note}</p>}
             {route && best && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
