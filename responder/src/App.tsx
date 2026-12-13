@@ -24,6 +24,16 @@ const stored = <T,>(key: string, fallback: T): T => {
   }
 }
 const HAS_GPS = typeof navigator !== 'undefined' && 'geolocation' in navigator
+// left by the signed-in version: a dead session token, dispatcher status and message read-marks
+for (const k of Object.keys(localStorage)) if (k === 'gp_session' || k === 'gp_status' || k.startsWith('gp_seen_')) localStorage.removeItem(k)
+/** A stored trip, or null if missing or not shaped like one (e.g. written by another version). */
+const storedTrip = (): Trip | null => {
+  const t = stored<Partial<Trip> | null>('gp_trip', null)
+  const d = t?.destination
+  return Array.isArray(d) && d.length === 2 && d.every(Number.isFinite) && typeof t?.created_at === 'string'
+    ? { destination: d, label: typeof t.label === 'string' ? t.label : 'Dropped pin', started: t.started === true, created_at: t.created_at }
+    : null
+}
 const ARRIVED_M = 75 // within this of the pin, nudge the crew to finish the trip
 
 export default function App() {
@@ -85,7 +95,7 @@ function Vehicle() {
   const [fix, setFix] = useState<Fix | null>(null)
   const [gpsError, setGpsError] = useState<string | null>(HAS_GPS ? null : 'This browser cannot share location')
   const [mileage, setMileage] = useState<Mileage>(() => stored('gp_mileage', { day: today(), m: 0 }))
-  const [trip, setTripState] = useState<Trip | null>(() => stored('gp_trip', null))
+  const [trip, setTripState] = useState<Trip | null>(storedTrip)
   const [route, setRoute] = useState<RouteResponse | null>(null)
   const [routeError, setRouteError] = useState<string | null>(null)
   const [routeVersion, setRouteVersion] = useState(0)
