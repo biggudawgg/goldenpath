@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Annotated
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -223,11 +223,11 @@ def _watch(rid, best):
 
 
 @app.post("/v1/route")
-def route(req: RouteRequest):
+def route(req: RouteRequest, background: BackgroundTasks):
     rid = "r_" + uuid.uuid4().hex[:8]
     out = _solve(rid, req)
     _remember(rid, (req, out["best"]["segment_ids"], out["best"]["route_id"]))
-    _watch(rid, out["best"])
+    background.add_task(_watch, rid, out["best"])  # after the response: the crew must not wait on the backend
     return out
 
 
@@ -238,7 +238,8 @@ def _same_road(prev, new):
 
 
 @app.get("/v1/route/{rid}")
-def reroute(rid: str, from_lat: float | None = Query(None, ge=-90, le=90), from_lon: float | None = Query(None, ge=-180, le=180)):
+def reroute(rid: str, background: BackgroundTasks,
+            from_lat: float | None = Query(None, ge=-90, le=90), from_lon: float | None = Query(None, ge=-180, le=180)):
     if rid not in S["routes"]:
         raise HTTPException(404, "Unknown route_request_id")
     req, prev_segs, prev_id = S["routes"][rid]
@@ -248,7 +249,7 @@ def reroute(rid: str, from_lat: float | None = Query(None, ge=-90, le=90), from_
         req = req.model_copy(update={"origin": (from_lat, from_lon)})
     out = _solve(rid, req)
     _remember(rid, (req, out["best"]["segment_ids"], out["best"]["route_id"]))
-    _watch(rid, out["best"])
+    background.add_task(_watch, rid, out["best"])
     return {**out, "changed": not _same_road(prev_segs, out["best"]["segment_ids"]), "previous_best_route_id": prev_id}
 
 
