@@ -60,6 +60,7 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
   }
 
   const best = route?.best
+  const label = route?.destination_road ? `Near ${route.destination_road}` : trip.label
   return (
     <>
       <BlurFade key={routeVersion} duration={0.3}>
@@ -69,12 +70,12 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
             type="button"
             onClick={() => onOpenChange(true)}
             className="w-full p-4 text-left"
-            aria-label={`Trip to ${trip.label}. Open details`}
+            aria-label={`Trip to ${label}. Open details`}
           >
             <div className="flex items-start justify-between gap-3 pr-8">
               <div className="min-w-0">
                 <p className="text-xs font-medium tracking-wide text-red-600 uppercase">{trip.started ? 'En route' : 'Route preview'}</p>
-                <p className="truncate font-semibold">{trip.label}</p>
+                <p className="truncate font-semibold">{label}</p>
               </div>
               {route && <DataBadge route={route} />}
             </div>
@@ -108,7 +109,7 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
       <Drawer open={open} onOpenChange={onOpenChange}>
         <DrawerPopup showBar>
           <DrawerHeader>
-            <DrawerTitle>{trip.label}</DrawerTitle>
+            <DrawerTitle>{label}</DrawerTitle>
             <DrawerDescription>
               Set {new Date(trip.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} ·{' '}
               {trip.destination[0].toFixed(5)}, {trip.destination[1].toFixed(5)}

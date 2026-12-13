@@ -49,6 +49,7 @@ def test_route_and_reevaluate(api):
     r = api.post("/v1/route", json={"origin": o, "destination": d, "alternatives": 3}).json()
     best = r["best"]
     assert best["eta_s"] > 0 and best["distance_m"] > 0 and best["coords"] and best["reasons"]
+    assert "destination_road" in r  # str, or None on unnamed roads (the synthetic grid has none)
     assert all(a["eta_s"] >= best["eta_s"] and a["extra_time_s"] >= 0 for a in r["alternatives"])
     assert r["time_saved_s"] >= 0
     again = api.get(f"/v1/route/{r['route_request_id']}").json()

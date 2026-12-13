@@ -88,7 +88,7 @@ def load():
     model = prediction.GraphPredictor()
     model.fit(G, history)
     metrics = prediction.evaluate(G, history)
-    S.update(G=G, history=history, model=model, routes={},
+    S.update(G=G, seg=graph.segment_index(G), history=history, model=model, routes={},
              metrics={**metrics, "trained_at": sources.now().isoformat(),
                       "data_source": "simulated" if simulated else "historical"})
     refresh()
@@ -187,6 +187,14 @@ def _remember(rid, entry):
         S["routes"].pop(next(iter(S["routes"])))
 
 
+def _road_at_end(G, segment_ids):
+    """Name of the road the route arrives on, so the crew sees more than coordinates; None if unnamed."""
+    for sid in reversed(segment_ids[-3:]):
+        if name := G.edges[S["seg"][sid]].get("name"):
+            return name
+    return None
+
+
 def _solve(rid, req: RouteRequest):
     G = S["G"]
     o = _snap(G, req.origin, "Start")
@@ -199,6 +207,7 @@ def _solve(rid, req: RouteRequest):
         r.update(route_id=f"{rid}_{i}", rank=i)
     ref = routing.reference_route(G, o, d, _speed_fn)
     return {**_meta(), "route_request_id": rid, "weather": {"rain_mm_h": rain},
+            "destination_road": _road_at_end(G, routes[0]["segment_ids"]),
             "best": routes[0], "alternatives": routes[1:],
             "reference": {"label": "shortest distance", "eta_s": ref["eta_s"], "distance_m": ref["distance_m"]},
             "time_saved_s": max(0.0, ref["eta_s"] - routes[0]["eta_s"])}

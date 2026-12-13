@@ -14,6 +14,7 @@ export type Route = {
 export type RouteResponse = {
   route_request_id: string; generated_at: string; data_source: 'live' | 'historical' | 'simulated'; stale: boolean
   best: Route; alternatives: Route[]; time_saved_s: number; changed?: boolean
+  destination_road: string | null
 }
 export type HeatSegment = { segment_id: string; coords: [number, number][]; level: string; speed_kph: number }
 

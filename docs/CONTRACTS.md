@@ -52,7 +52,7 @@ Request:
 Response:
 ```json
 {"route_request_id": "r_ab12", "generated_at": "...", "data_source": "simulated", "stale": false,
- "weather": {"rain_mm_h": 0.0},
+ "weather": {"rain_mm_h": 0.0}, "destination_road": "Sarjapura Road",
  "best": <Route>, "alternatives": [<Route>...],
  "reference": {"label": "shortest distance", "eta_s": 0, "distance_m": 0},
  "time_saved_s": 0}
@@ -63,6 +63,8 @@ Response:
  "feasible": true, "segment_ids": ["..."], "coords": [[lat,lon], ...],
  "reasons": ["Avoids red congestion on ...", "..."]}
 ```
+
+`destination_road` is the OSM name of the road the best route arrives on, or `null` if unnamed. A start or destination more than 5 km from the nearest mapped road gets 422 (outside coverage).
 
 ### `GET /v1/route/{route_request_id}?from_lat=&from_lon=`
 Re-evaluates the stored request against the latest data. Same body as `POST /v1/route` plus
