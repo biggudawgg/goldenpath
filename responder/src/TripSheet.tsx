@@ -129,6 +129,9 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
                   {route.time_saved_s >= 60 && <Badge variant="info">Saves {Math.round(route.time_saved_s / 60)} min vs shortest road</Badge>}
                   {route.alternatives.length > 0 && <Badge variant="outline">{route.alternatives.length} alternative{route.alternatives.length > 1 ? 's' : ''} on map</Badge>}
                 </div>
+                <p className={`text-sm ${best.level_crossings ? 'font-medium text-amber-800' : 'text-zinc-600'}`}>
+                  {best.signals} traffic signal{best.signals === 1 ? '' : 's'} · {best.level_crossings} railway level crossing{best.level_crossings === 1 ? '' : 's'} on this route
+                </p>
                 <ul className="space-y-1.5">
                   {best.reasons.map((r) => (
                     <li key={r} className="flex gap-2 text-sm text-zinc-700"><RouteIcon className="mt-0.5 size-4 shrink-0 text-blue-600" aria-hidden />{r}</li>

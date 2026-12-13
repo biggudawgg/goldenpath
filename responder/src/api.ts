@@ -10,6 +10,7 @@ export type Forecast = { source: string; hours: { timestamp: string; rain_mm_h: 
 export type Route = {
   route_id: string; eta_s: number; distance_m: number; extra_time_s: number
   segment_ids: string[]; coords: [number, number][]; reasons: string[]
+  signals: number; level_crossings: number
 }
 export type RouteResponse = {
   route_request_id: string; generated_at: string; data_source: 'live' | 'historical' | 'simulated'; stale: boolean

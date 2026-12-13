@@ -60,9 +60,12 @@ Response:
 `Route`:
 ```json
 {"route_id": "r_ab12_0", "rank": 0, "eta_s": 540, "distance_m": 6200, "extra_time_s": 0,
+ "signals": 4, "level_crossings": 0,
  "feasible": true, "segment_ids": ["..."], "coords": [[lat,lon], ...],
  "reasons": ["Avoids red congestion on ...", "..."]}
 ```
+
+`signals` and `level_crossings` count OSM traffic signals and railway level crossings on the route. `eta_s` adds an expected delay for each (10 s and 45 s): those delays are assumptions, not measurements.
 
 `destination_road` is the OSM name of the road the best route arrives on, or `null` if unnamed. A start or destination more than 5 km from the nearest mapped road gets 422 (outside coverage).
 

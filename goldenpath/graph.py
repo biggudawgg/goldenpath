@@ -18,6 +18,11 @@ DEFAULT_KPH = {"motorway": 80, "trunk": 60, "primary": 50, "secondary": 40, "ter
 # case-insensitively as substrings of the OSM edge `name`. Not exhaustive.
 FLOOD_PRONE = ["silk board", "hebbal", "outer ring road", "bellandur", "kr puram", "iblur", "marathahalli"]
 
+# Expected stop delays added to ETAs. Where signals and crossings are comes from OSM; how long they cost is an
+# ASSUMPTION, not measured: tune when real trip times are available.
+SIGNAL_DELAY_S = 10.0  # an emergency vehicle slows and clears the junction
+CROSSING_DELAY_S = 45.0  # level-crossing gates close for passing trains; expected wait, averaged over open and closed
+
 
 def _first(v):
     return v[0] if isinstance(v, list) and v else v
@@ -66,6 +71,49 @@ def _load(path):
         d["flood_prone"] = str(d["flood_prone"]).lower() == "true"
         if isinstance(d["coords"], str):  # osmnx may already have parsed list-looking strings
             d["coords"] = json.loads(d["coords"])
+    return G
+
+
+def level_crossings(G, cache_path="data/level_crossings_osm.json", offline=False):
+    """[lat, lon] of OSM railway=level_crossing nodes in the graph's area. Cached; empty if unavailable."""
+    if os.path.exists(cache_path):
+        with open(cache_path) as f:
+            return json.load(f)
+    if offline or G.graph.get("source") != "osm":
+        return []
+    ys = [d["y"] for _, d in G.nodes(data=True)]
+    xs = [d["x"] for _, d in G.nodes(data=True)]
+    try:
+        f = ox.features_from_bbox((min(xs), min(ys), max(xs), max(ys)), {"railway": "level_crossing"})
+    except Exception as e:  # no network: route without them, retry next start
+        print(f"graph: no level crossings ({type(e).__name__}: {e})")
+        return []
+    pts = [[round(g.y, 7), round(g.x, 7)] for g in f.geometry if g.geom_type == "Point"]
+    os.makedirs(os.path.dirname(cache_path) or ".", exist_ok=True)
+    with open(cache_path, "w") as fh:
+        json.dump(pts, fh)
+    return pts
+
+
+CROSSING_MATCH_M = 2  # the crossing is a vertex of its own road; a wider match also caught roads bridging over it
+
+
+def mark_delays(G, crossings=()):
+    """Expected stop delays routing adds: `delay_s` on junction nodes with traffic signals (OSM highway tag), and on
+    segments carrying a level crossing (crossings sit mid-segment: the simplified graph keeps only junctions)."""
+    for _, d in G.nodes(data=True):
+        d["signal"] = d.get("highway") == "traffic_signals"
+        d["delay_s"] = SIGNAL_DELAY_S * d["signal"]
+    edges = list(G.edges(keys=True, data=True))
+    owner = np.repeat(np.arange(len(edges)), [len(d["coords"]) for *_, d in edges])
+    pts = np.array([c for *_, d in edges for c in d["coords"]], float).reshape(-1, 2)
+    hits = np.zeros(len(edges), int)
+    for lat, lon in crossings:
+        near = np.unique(owner[_hav(lat, lon, pts[:, 0], pts[:, 1]) <= CROSSING_MATCH_M])
+        hits[near] += 1
+    for (*_, d), n in zip(edges, hits):
+        d["crossings"] = int(n)
+        d["delay_s"] = CROSSING_DELAY_S * int(n)
     return G
 
 

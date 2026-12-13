@@ -68,7 +68,9 @@ def sources_empty():
 
 
 def load():
-    G = graph.build_graph(offline=os.environ.get("GP_OFFLINE") == "1")
+    offline = os.environ.get("GP_OFFLINE") == "1"
+    G = graph.build_graph(offline=offline)
+    graph.mark_delays(G, graph.level_crossings(G, offline=offline))
     if sources.live_enabled():
         try:
             history = sources.fetch_observations(sources.history_window())
