@@ -74,9 +74,10 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     m.on('dragstart', () => userMove.current())
     m.on('click', (e) => pick.current([e.lngLat.lat, e.lngLat.lng]))
     m.on('load', () => {
-      for (const id of ['heat', 'alt', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
+      for (const id of ['heat', 'alt', 'gap', 'best', 'acc']) m.addSource(id, { type: 'geojson', data: EMPTY })
       m.addLayer({ id: 'heat', type: 'line', source: 'heat', paint: { 'line-color': LEVEL_COLOR as never, 'line-width': 3, 'line-opacity': 0.8 } })
       m.addLayer({ id: 'alt', type: 'line', source: 'alt', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#71717a', 'line-width': 4, 'line-opacity': 0.6, 'line-dasharray': [2, 1.5] } })
+      m.addLayer({ id: 'gap', type: 'line', source: 'gap', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 3, 'line-opacity': 0.7, 'line-dasharray': [1, 2] } })
       m.addLayer({ id: 'best-casing', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 10 } })
       m.addLayer({ id: 'best', type: 'line', source: 'best', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 6 } })
       m.addLayer({ id: 'acc', type: 'fill', source: 'acc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.12 } })
@@ -94,6 +95,18 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     if (follow) m.easeTo({ center: [fix.lon, fix.lat], duration: 600 })
   }, [ready, fix, follow])
 
+  // show the whole route once per plan while not following (the preview); the crew sees where it goes before starting
+  const fitted = useRef<string | null>(null)
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m || !route || follow || fitted.current === route.route_request_id) return
+    fitted.current = route.route_request_id
+    const b = new maplibregl.LngLatBounds()
+    for (const [lat, lon] of route.best.coords) b.extend([lon, lat])
+    if (fix) b.extend([fix.lon, fix.lat])
+    if (!b.isEmpty()) m.fitBounds(b, { padding: { top: 130, bottom: 360, left: 70, right: 70 }, maxZoom: 16, duration: 600 })
+  }, [ready, route, follow, fix])
+
   // routes
   useEffect(() => {
     const m = map.current
@@ -101,6 +114,17 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     ;(m.getSource('best') as GeoJSONSource).setData(route ? lines([route.best]) : EMPTY)
     ;(m.getSource('alt') as GeoJSONSource).setData(route && showAlternatives ? lines(route.alternatives) : EMPTY)
   }, [ready, route, showAlternatives])
+
+  // the graph holds main roads only, so a route starts and ends at the nearest one: dash the stretch to the vehicle and the pin
+  useEffect(() => {
+    const m = map.current
+    if (!ready || !m) return
+    const c = route?.best.coords ?? []
+    const legs: { coords: [number, number][] }[] = []
+    if (c.length && fix) legs.push({ coords: [[fix.lat, fix.lon], c[0]] })
+    if (c.length && destination) legs.push({ coords: [c[c.length - 1], destination] })
+    ;(m.getSource('gap') as GeoJSONSource).setData(lines(legs))
+  }, [ready, route, fix, destination])
 
   useEffect(() => {
     if (!ready || !map.current) return

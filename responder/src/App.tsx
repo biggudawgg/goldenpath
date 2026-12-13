@@ -216,6 +216,7 @@ function Vehicle() {
     }
     setRoute(null)
     setRouteError(null)
+    setFollow(false) // let the preview show the whole route
     setTrip({ destination: at, label: 'Dropped pin', started: false, created_at: new Date().toISOString() })
   }
 
@@ -233,7 +234,10 @@ function Vehicle() {
           clearTrip()
           toastManager.add({ title: 'Arrived', description: 'Trip finished', type: 'success' })
         } }
-      : { key: 'start', label: 'Hold to start', done: 'En route', variant: 'red' as const, icon: Siren, run: () => setTrip({ ...trip, started: true }) }
+      : { key: 'start', label: 'Hold to start', done: 'En route', variant: 'red' as const, icon: Siren, run: () => {
+          setTrip({ ...trip, started: true })
+          setFollow(true)
+        } }
 
   const speed = Math.round(fix?.speed_kph ?? 0)
 
