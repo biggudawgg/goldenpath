@@ -11,6 +11,4 @@ data/*_osm.json
 graphify-out/
 # design reference screenshot (third-party work, not ours to publish)
 WhatsApp Image *.jpeg
-# README kept out of the repo for now
-/README.md
 /responder/README.md
