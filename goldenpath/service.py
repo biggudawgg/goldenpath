@@ -58,7 +58,8 @@ def refresh():
     rain = float(weather.get("rain_mm_h") or 0.0)
     preds = {h: S["model"].predict(S["G"], recent, now, h, rain).set_index("segment_id") for h in HORIZONS}
     newest = recent["timestamp"].max() if len(recent) else None
-    S.update(preds=preds, weather=weather, data_source=data_source, last_update=now,
+    speeds = {h: p["speed_kph"].astype(float).to_dict() for h, p in preds.items()}  # routing looks up ~10k a request; .at is slow
+    S.update(preds=preds, speeds=speeds, weather=weather, data_source=data_source, last_update=now,
              stale=newest is None or pd.isna(newest) or now - newest > STALE_AFTER)
 
 
@@ -168,7 +169,7 @@ class RouteRequest(BaseModel):
 
 def _speed_fn(seg, minutes):
     h = min(HORIZONS, key=lambda x: abs(x - minutes))
-    return float(S["preds"][h].at[seg, "speed_kph"])
+    return S["speeds"][h][seg]
 
 
 def _snap(G, point, what):
