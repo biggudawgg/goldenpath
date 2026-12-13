@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!backend/
+!goldenpath/
+!deploy/__init__.py
+!deploy/server.py
+!data/hospitals_verified.json
+**/__pycache__

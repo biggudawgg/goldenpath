@@ -1,0 +1,48 @@
+# Builds the services' container (Dockerfile) and deploys it to Google Cloud Run on every push that touches them.
+# One-time setup: deploy/gcp-setup.sh (creates the GitHub -> Google Cloud trust and sets the repo variables below).
+name: Deploy services to Google Cloud Run
+on:
+  push:
+    branches: [vehicle-only, main]
+    paths: [backend/**, goldenpath/**, deploy/server.py, requirements.txt, Dockerfile, data/hospitals_verified.json, .github/workflows/deploy-gcp.yml]
+  workflow_dispatch:
+concurrency:
+  group: deploy-gcp
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write # keyless login to Google Cloud (Workload Identity Federation): no key stored in GitHub
+
+jobs:
+  deploy:
+    if: vars.GCP_WIF_PROVIDER != '' # off until deploy/gcp-setup.sh has run
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT }}
+      REGION: ${{ vars.GCP_REGION }}
+      SERVICE: goldenpath-api
+      SITE: ${{ vars.SITE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Build and push the image
+        run: |
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT/goldenpath/api:$GITHUB_SHA"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Deploy to Cloud Run
+        # one instance: the backend keeps watched routes in memory and writes one SQLite file
+        run: |
+          gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
+            --allow-unauthenticated --memory 2Gi --cpu 1 --cpu-boost --no-cpu-throttling \
+            --min-instances "${{ vars.MIN_INSTANCES || '1' }}" --max-instances 1 \
+            --set-env-vars "^;^CORS_ORIGINS=$SITE;GP_CORS_ORIGINS=$SITE"
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" --format 'value(status.url)')
+          curl -sf "$URL/api/health" && curl -sf "$URL/v1/health"
+          echo "Services live at $URL (set it as VITE_BACKEND_URL and VITE_PREDICTION_URL on Vercel)" >> "$GITHUB_STEP_SUMMARY"

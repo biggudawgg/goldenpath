@@ -59,3 +59,20 @@ The production build registers `responder/public/sw.js`, a service worker:
 | Routes and live traffic | not cached: stale traffic shown as current would mislead. A trip shows the straight-line distance and direction instead |
 
 Crews can also "Add to home screen" (`manifest.webmanifest`). Bump `VERSION` in `sw.js` when its caching rules change, so old caches are dropped.
+
+## Google Cloud Run (via GitHub Actions)
+
+The backend and the prediction service run together in one container (`Dockerfile`, `deploy/server.py`) on Cloud Run in Mumbai (`asia-south1`). The backend is served under `/api` and the prediction service under `/v1`, at one HTTPS address. The vehicle page stays on Vercel.
+
+1. **Billing must be enabled** on the Google Cloud project; Cloud Run needs it.
+2. **One-time setup:** run `bash deploy/gcp-setup.sh`, with `gcloud` and `gh` logged in. It enables the APIs, creates an image registry and a deployer service account, sets up keyless GitHub → Google Cloud login (Workload Identity Federation, limited to this repository), and sets the repository variables the workflow reads.
+3. **Deploy:** every push that touches the services runs `.github/workflows/deploy-gcp.yml`. To run it by hand: `gh workflow run deploy-gcp.yml --ref vehicle-only`. The run summary shows the service address.
+4. **Point the page at it:** set `VITE_BACKEND_URL` and `VITE_PREDICTION_URL` on Vercel to that address, then redeploy the page.
+
+Settings:
+
+- **One instance, always on, with CPU always allocated.** The data collectors run in the background, the route-watch list is kept in memory, and the database is a single SQLite file. That costs roughly US$50 a month.
+- **To make it nearly free:** set the repository variable `MIN_INSTANCES=0`. The trade-offs:
+  - the first request after an idle spell waits about a minute while the model trains;
+  - traffic is collected only while requests arrive.
+- **The database resets** whenever the instance restarts. Traffic history rebuilds from the live feed, and weather is fetched again.
