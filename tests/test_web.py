@@ -34,3 +34,27 @@ def test_harden_app(monkeypatch):
     assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1 and r.json() == {"detail": "Too many requests"}
     assert r.headers["x-content-type-options"] == "nosniff"
     assert c.options("/big").status_code != 429  # CORS preflights never count
+
+
+def test_prediction_service_sends_the_service_key(monkeypatch):
+    from goldenpath import sources
+    sent = {}
+
+    class R:
+        def raise_for_status(self): pass
+
+    monkeypatch.setattr(sources, "BACKEND", "http://b")
+    monkeypatch.setattr(sources.httpx, "post", lambda url, json, headers, timeout: sent.update(url=url, headers=headers) or R())
+    monkeypatch.setenv("GP_SERVICE_KEY", "s3cret")
+    sources.watch_route("r1", [[12.97, 77.59], [12.96, 77.6]])
+    assert sent == {"url": "http://b/api/traffic/watch", "headers": {"X-Service-Key": "s3cret"}}
+
+
+def test_prediction_cors_only_for_the_vehicle_page():
+    from goldenpath import service
+    c = TestClient(service.app)  # no lifespan: preflights never reach the routes
+    pre = {"Access-Control-Request-Method": "POST"}
+    ok = c.options("/v1/route", headers={"Origin": "http://localhost:5173", **pre})
+    bad = c.options("/v1/route", headers={"Origin": "https://evil.example", **pre})
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert "access-control-allow-origin" not in bad.headers

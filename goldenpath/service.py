@@ -118,8 +118,9 @@ async def lifespan(app):
 
 
 app = harden(FastAPI(title="GoldenPath prediction & routing", lifespan=lifespan))
-# shortcut: open CORS for the demo, restrict to the dashboard origin before deployment
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# browsers may call this only from the vehicle page (same origin behind the proxy needs no CORS at all)
+CORS_ORIGINS = [o for o in os.environ.get("GP_CORS_ORIGINS", "http://localhost:5173,http://localhost:4173").split(",") if o]
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
 def _meta():

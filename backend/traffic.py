@@ -5,7 +5,9 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Query
+import hmac
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -167,7 +169,19 @@ class WatchBody(BaseModel):
     coords: list[tuple[float, float]] = Field(min_length=2, max_length=20000)
 
 
-@router.post("/api/traffic/watch")
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def service_only(request: Request, x_service_key: str | None = Header(None)):
+    """Only the prediction service may add watched routes: anyone else could push real ambulance routes off the list."""
+    if config.SERVICE_KEY:
+        if not (x_service_key and hmac.compare_digest(x_service_key.encode(), config.SERVICE_KEY.encode())):
+            raise HTTPException(403, "Service key required")
+    elif (request.client.host if request.client else None) not in LOOPBACK:  # no key set: local development only
+        raise HTTPException(403, "Set GP_SERVICE_KEY to accept route watches from other machines")
+
+
+@router.post("/api/traffic/watch", dependencies=[Depends(service_only)])
 def watch(b: WatchBody):
     """An emergency route: the BMTC collector also looks for buses along it until it expires. Re-post to extend."""
     if any(abs(la - config.CITY_LAT) > 0.5 or abs(lo - config.CITY_LON) > 0.5 for la, lo in b.coords):

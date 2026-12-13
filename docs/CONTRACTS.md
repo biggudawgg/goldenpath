@@ -27,6 +27,7 @@ The best route's line. Person 1 also looks for live BMTC buses along it (identif
 ```json
 {"route_id": "r_ab12", "coords": [[12.97, 77.59], [12.96, 77.60]]}
 ```
+Only the prediction service may call it: header `X-Service-Key: <GP_SERVICE_KEY>` (403 otherwise; with no key configured, only same-machine callers).
 → `{"ok": true, "points": 5, "expires_at": "..."}`. 422 if a point is outside Bengaluru or the route is over ~50 km. At most 10 routes are watched; a new one replaces the one that expires first.
 
 ## 2. Person 2 → Person 3 (prediction service, default `http://localhost:8001`)
