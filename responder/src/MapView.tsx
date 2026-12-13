@@ -132,7 +132,7 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
     else dest.current!.remove()
   }, [ready, destination])
 
-  // traffic heatmap for the visible area, refreshed on pan and every 60 s (CONTRACTS §3)
+  // traffic heatmap around the visible area, refreshed every 60 s (CONTRACTS §3) and when the view leaves the loaded area
   useEffect(() => {
     const m = map.current
     if (!ready || !m) return
@@ -142,26 +142,35 @@ export function MapView({ fix, follow, onUserMove, route, destination, showTraff
       return
     }
     let alive = true
-    const load = () => {
+    let loaded: maplibregl.LngLatBounds | null = null
+    // following the vehicle moves the map every GPS fix; refetching on each moveend cost ~1.5 GB of data an hour
+    const load = (force: unknown = false) => {
       if (m.getZoom() < TRAFFIC_MIN_ZOOM) {
         setZoomedOut(true)
+        loaded = null
         return src.setData(EMPTY)
       }
       setZoomedOut(false)
       const b = m.getBounds()
-      getHeatmap([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()])
+      if (force !== true && loaded?.contains(b.getSouthWest()) && loaded.contains(b.getNorthEast())) return
+      const dy = (b.getNorth() - b.getSouth()) / 2
+      const dx = (b.getEast() - b.getWest()) / 2
+      const area = new maplibregl.LngLatBounds([b.getWest() - dx, b.getSouth() - dy], [b.getEast() + dx, b.getNorth() + dy])
+      loaded = area
+      getHeatmap([area.getSouth(), area.getWest(), area.getNorth(), area.getEast()])
         .then((h) => {
           if (alive) src.setData({
             type: 'FeatureCollection',
-            // grey = not enough data; drawn, it would cover every road and hide the real congestion
-            features: h.segments.filter((s) => s.level !== 'grey').map((s) => ({ type: 'Feature', properties: { level: s.level }, geometry: { type: 'LineString', coordinates: lonLat(s.coords) } })),
+            features: h.segments.map((s) => ({ type: 'Feature', properties: { level: s.level }, geometry: { type: 'LineString', coordinates: lonLat(s.coords) } })),
           })
         })
-        .catch(() => {}) // keep the last layer; the job card already badges data problems
+        .catch(() => {
+          loaded = null // retry on the next move
+        }) // keep the last layer; the trip card already badges data problems
     }
     load()
     m.on('moveend', load)
-    const t = setInterval(load, 60_000)
+    const t = setInterval(() => load(true), 60_000)
     return () => {
       alive = false
       m.off('moveend', load)

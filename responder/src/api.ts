@@ -47,6 +47,6 @@ export const planRoute = (origin: [number, number], destination: [number, number
 export const recheckRoute = (rid: string, from: [number, number]) =>
   req<RouteResponse>(`${PREDICT}/v1/route/${rid}?from_lat=${from[0]}&from_lon=${from[1]}`)
 
-/** bbox = [south, west, north, east] */
+/** bbox = [south, west, north, east]. Grey (not enough data) roads are left out: drawn, they cover every road and hide real congestion. */
 export const getHeatmap = (bbox: [number, number, number, number]) =>
-  req<{ data_source: string; stale: boolean; segments: HeatSegment[] }>(`${PREDICT}/v1/heatmap?horizon_min=0&bbox=${bbox.join(',')}`)
+  req<{ data_source: string; stale: boolean; segments: HeatSegment[] }>(`${PREDICT}/v1/heatmap?horizon_min=0&hide_grey=true&bbox=${bbox.join(',')}`)

@@ -34,14 +34,14 @@ The best route's line. Person 1 also looks for live BMTC buses along it (identif
 ### `GET /v1/health`
 `{"status": "ok", "graph_source": "osm|synthetic", "nodes": 0, "edges": 0, "data_source": "...", "last_update": "..."}`
 
-### `GET /v1/heatmap?horizon_min=0|15|30|45|60&bbox=s,w,n,e`
+### `GET /v1/heatmap?horizon_min=0|15|30|45|60&bbox=s,w,n,e&hide_grey=false`
 ```json
 {"generated_at": "...", "horizon_min": 0, "data_source": "simulated", "stale": false,
  "segments": [{"segment_id": "123-456-0", "coords": [[12.97,77.59],[12.98,77.60]],
                "speed_kph": 22.1, "free_flow_kph": 40, "level": "green|yellow|orange|red|grey",
                "confidence": 0.8, "timestamp": "..."}]}
 ```
-Level rule (ratio = speed / free_flow): `>=0.75 green`, `>=0.5 yellow`, `>=0.3 orange`, else `red`; `confidence < 0.3` → `grey`.
+Level rule (ratio = speed / free_flow): `>=0.75 green`, `>=0.5 yellow`, `>=0.3 orange`, else `red`; `confidence < 0.3` → `grey`. `hide_grey=true` leaves grey segments out (the vehicle page uses it; most roads are grey without live data).
 
 ### `POST /v1/route`
 Request:

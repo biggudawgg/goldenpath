@@ -33,6 +33,8 @@ def test_heatmap_all_horizons(api):
         r = api.get("/v1/heatmap", params={"horizon_min": hz}).json()
         assert r["segments"] and r["data_source"] == "simulated" and r["stale"] is False
         assert {s["level"] for s in r["segments"]} <= {"green", "yellow", "orange", "red", "grey"}
+    known = api.get("/v1/heatmap", params={"hide_grey": "true"}).json()["segments"]
+    assert all(s["level"] != "grey" for s in known)
     assert api.get("/v1/heatmap", params={"horizon_min": 7}).status_code == 422
     assert api.get("/v1/heatmap", params={"bbox": "a,b,c,d"}).status_code == 422
 

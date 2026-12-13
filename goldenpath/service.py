@@ -134,7 +134,7 @@ def _in_bbox(coords, bbox):
 
 
 @app.get("/v1/heatmap")
-def heatmap(horizon_min: int = Query(0), bbox: str | None = None):
+def heatmap(horizon_min: int = Query(0), bbox: str | None = None, hide_grey: bool = False):
     if horizon_min not in HORIZONS:
         raise HTTPException(422, f"horizon_min must be one of {HORIZONS}")
     try:
@@ -149,6 +149,8 @@ def heatmap(horizon_min: int = Query(0), bbox: str | None = None):
         if box and not _in_bbox(d["coords"], box):
             continue
         r = p.loc[d["segment_id"]]
+        if hide_grey and r.level == "grey":
+            continue
         segs.append({"segment_id": d["segment_id"], "coords": [[round(a, 5), round(b, 5)] for a, b in d["coords"]],
                      "speed_kph": round(float(r.speed_kph), 1), "free_flow_kph": float(r.free_flow_kph),
                      "level": r.level, "confidence": round(float(r.confidence), 2), "timestamp": ts})
