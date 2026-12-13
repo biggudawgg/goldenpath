@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Ambulance, Briefcase, CloudRain, Hospital as HospitalIcon, Layers, LocateFixed, MapPinCheck, Siren } from 'lucide-react'
+import { Ambulance, Briefcase, CloudRain, Hospital as HospitalIcon, Layers, LocateFixed, MapPinCheck, Mic, Siren } from 'lucide-react'
 import { AnimatedCircularProgressBar } from '@/components/ui/animated-circular-progress-bar'
 import { AnimatedShinyText } from '@/components/ui/animated-shiny-text'
 import { Badge } from '@/components/ui/badge'
@@ -15,6 +15,7 @@ import {
   type Forecast, type Hospital, type HospitalLabels, type RouteResponse, type Trip, type Weather,
 } from './api'
 import { HospitalList, HospitalPanel } from './Hospitals'
+import { Patient } from './Patient'
 import { MapView } from './MapView'
 import { TripSheet } from './TripSheet'
 import { acceptFix, addMileage, distanceM, type Fix, type Mileage } from './track'
@@ -110,7 +111,7 @@ function Vehicle() {
   const [follow, setFollow] = useState(true)
   const [showTraffic, setShowTraffic] = useState(false)
   const [showAlt, setShowAlt] = useState(true)
-  const [open, setOpen] = useState<'trip' | 'weather' | 'hospitals' | null>(null)
+  const [open, setOpen] = useState<'trip' | 'weather' | 'hospitals' | 'patient' | null>(null)
   const [needs, setNeeds] = useState<string[]>(() => stored('gp_needs', ['emergency']))
   const [labels, setLabels] = useState<HospitalLabels | null>(null)
   const [hospitals, setHospitals] = useState<Hospital[] | null>(null)
@@ -301,8 +302,10 @@ function Vehicle() {
   const action = !trip ? null
     : trip.started
       ? { key: 'arrive', label: 'Hold on arrival', done: 'Arrived', variant: 'green' as const, icon: MapPinCheck, run: () => {
+          const pickup = !trip.hospital_id
           clearTrip()
-          toastManager.add({ title: 'Arrived', description: 'Trip finished', type: 'success' })
+          toastManager.add({ title: 'Arrived', description: pickup ? 'Describe the patient to pick a hospital' : 'Trip finished', type: 'success' })
+          if (pickup) setOpen('patient') // at the scene: the next question is which hospital
         } }
       : { key: 'start', label: 'Hold to start', done: 'En route', variant: 'red' as const, icon: Siren, run: () => {
           setTrip({ ...trip, started: true })
@@ -338,6 +341,7 @@ function Vehicle() {
 
       <nav className="absolute top-24 left-3 flex flex-col gap-3 rounded-full bg-white/95 px-1.5 py-3 shadow-md" aria-label="Quick actions">
         {trip && <RailButton label="Trip" onClick={() => setOpen('trip')}><Briefcase className="size-5" aria-hidden /></RailButton>}
+        <RailButton label="Patient" onClick={() => setOpen('patient')}><Mic className="size-5" aria-hidden /></RailButton>
         <RailButton label="Hospitals" onClick={() => setOpen('hospitals')}><HospitalIcon className="size-5" aria-hidden /></RailButton>
         <RailButton label="Weather" count={rainy ? 1 : 0} onClick={() => setOpen('weather')}><CloudRain className="size-5" aria-hidden /></RailButton>
       </nav>
@@ -429,6 +433,14 @@ function Vehicle() {
           setHospitals(null)
         }}
         onSelect={(h) => setSelected(h)}
+      />
+      <Patient
+        open={open === 'patient'}
+        onOpenChange={(o) => setOpen(o ? 'patient' : null)}
+        at={fix && [fix.lat, fix.lon]}
+        labels={labels}
+        onOpenHospital={setSelected}
+        onRoute={routeTo}
       />
       <HospitalPanel hospital={selected} labels={labels} onOpenChange={(o) => !o && setSelected(null)} onRoute={routeTo} />
 

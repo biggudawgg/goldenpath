@@ -37,3 +37,24 @@ Facilities: `emergency`, `trauma`, `cardiac`, `stroke`, `burns`, `paediatric`, `
 What counts as a check: a call to the hospital's emergency desk, a visit, or an official list. A hospital's own marketing page is weaker. Say so in `--source`. Re-check yearly; the page shows the date.
 
 The entrance matters most. Routes and ETAs go to the verified emergency entrance when there is one, not to the building's middle.
+
+## Patient: voice description to hospital suggestions
+
+The Patient button opens automatically after "Arrived" at a pickup. The crew says or types what they see. In English, Hindi or Kannada, the browser turns speech into text; Chrome sends the audio to Google to do this. Keyword rules on the phone (`responder/src/triage.ts`) then pick out conditions:
+
+| Condition | Facility needed |
+|---|---|
+| Heart attack / chest pain | Cath lab |
+| Stroke | Stroke-ready |
+| Injury / accident | Trauma unit |
+| Burns | Burns unit |
+| Pregnancy / labour | Maternity emergency |
+| Child (also any age under 14) | Children's emergency |
+
+The rules skip negations ("no chest pain", "सीने में दर्द नहीं") and words inside other words ("stable", "heartburn"). The crew can tap to correct any condition.
+
+GoldenPath then offers two choices: the nearest listed emergency department, and the fastest hospital that lists every needed facility. Each shows verified or unverified status and a call button. These are suggestions; the crew decides.
+
+What was said stays in memory on the phone. It is never stored or sent. Only the needed facilities go to the server.
+
+The Hindi and Kannada words in `triage.ts` need review by native speakers. With few facilities verified, "best match" will mostly say none is listed. That is honest, and the fix is verifying hospitals (above).
