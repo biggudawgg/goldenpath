@@ -133,6 +133,15 @@ def test_watched_route_is_polled_then_expires(s, monkeypatch):
     assert traffic.watched_points() == [] and "r1" not in traffic.WATCHED
 
 
+def test_full_watch_list_drops_the_oldest(monkeypatch):
+    monkeypatch.setattr(traffic, "WATCHED", {})
+    monkeypatch.setattr(traffic, "MAX_WATCHED", 2)
+    route = [[12.97, 77.59], [12.96, 77.60]]
+    for rid in ("a", "b", "a", "c"):  # re-posting "a" extends it, so "b" expires first
+        assert client.post("/api/traffic/watch", json={"route_id": rid, "coords": route}).status_code == 200
+    assert set(traffic.WATCHED) == {"a", "c"}
+
+
 def test_observations_endpoint(s):
     t = utcnow() - timedelta(minutes=5)
     s.add_all([fix("b", 0.2, t), fix("b", 0.4, t + timedelta(seconds=20))])

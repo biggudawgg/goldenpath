@@ -27,7 +27,7 @@ The best route's line. Person 1 also looks for live BMTC buses along it (identif
 ```json
 {"route_id": "r_ab12", "coords": [[12.97, 77.59], [12.96, 77.60]]}
 ```
-→ `{"ok": true, "points": 5, "expires_at": "..."}`. 422 if a point is outside Bengaluru or the route is over ~50 km; 429 when 10 routes are already watched.
+→ `{"ok": true, "points": 5, "expires_at": "..."}`. 422 if a point is outside Bengaluru or the route is over ~50 km. At most 10 routes are watched; a new one replaces the one that expires first.
 
 ## 2. Person 2 → Person 3 (prediction service, default `http://localhost:8001`)
 
@@ -84,7 +84,7 @@ Person 1 map-matches bus GPS pings to segments with `GET /v1/segments/nearest?la
 
 ## 5. Person 1 backend — extras and status (default `http://localhost:8000`)
 
-Errors everywhere: `{"detail": "<message>"}` with 400 bad input, 404 unknown id, 422 validation, 429 too many watched routes, 503 upstream feed unavailable.
+Errors everywhere: `{"detail": "<message>"}` with 400 bad input, 404 unknown id, 422 validation, 503 upstream feed unavailable.
 There is no sign-in and no dispatcher API. The vehicle page is used without an account: the crew picks its own destination, and its GPS position stays on the phone (only the route's start point goes to the prediction service).
 
 ### Traffic and weather extras

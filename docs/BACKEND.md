@@ -55,7 +55,6 @@ Every error body is `{"detail": "<message>"}`.
 | 404 | Unknown id |
 | 409 | Conflict |
 | 422 | Validation error |
-| 429 | Too many watched routes |
 | 503 | Upstream feed unavailable (`/api/health` also returns 503 when the DB is unreachable) |
 
 ## Setup

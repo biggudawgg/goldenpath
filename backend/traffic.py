@@ -177,7 +177,8 @@ def watch(b: WatchBody):
         raise HTTPException(422, "route too long to watch")
     watched_points()
     if b.route_id not in WATCHED and len(WATCHED) >= MAX_WATCHED:
-        raise HTTPException(429, "Too many watched routes")
+        # full: the newest route matters most (old ones are often abandoned previews), so drop the one expiring first
+        WATCHED.pop(min(WATCHED, key=lambda k: WATCHED[k][1]))
     exp = utcnow() + WATCH_TTL
     WATCHED[b.route_id] = (pts, exp)
     return {"ok": True, "points": len(pts), "expires_at": _iso(exp)}
