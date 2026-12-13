@@ -119,6 +119,8 @@ function Vehicle() {
   const [hospitalsOffline, setHospitalsOffline] = useState(false)
   const [online, setOnline] = useState(() => navigator.onLine)
   const [selected, setSelected] = useState<Hospital | null>(null)
+  const [patient, setPatient] = useState<string | null>(null) // recorded conditions, memory only: never stored or sent
+  const [patientKey, setPatientKey] = useState(0)
   const [anchor, setAnchor] = useState<Fix | null>(null) // GPS position the hospital list was measured from
   const anchorRef = useRef<Fix | null>(null)
   const [viewAnchor, setViewAnchor] = useState<{ lat: number; lon: number } | null>(null) // map centre, when GPS can't be used
@@ -338,6 +340,10 @@ function Vehicle() {
           clearTrip()
           toastManager.add({ title: 'Arrived', description: pickup ? 'Describe the patient to pick a hospital' : 'Trip finished', type: 'success' })
           if (pickup) setOpen('patient') // at the scene: the next question is which hospital
+          else {
+            setPatient(null) // handed over: the next pickup starts with a blank record
+            setPatientKey((k) => k + 1)
+          }
         } }
       : { key: 'start', label: 'Hold to start', done: 'En route', variant: 'red' as const, icon: Siren, run: () => {
           setTrip({ ...trip, started: true })
@@ -420,6 +426,7 @@ function Vehicle() {
           onOpenChange={(o) => setOpen(o ? 'trip' : null)}
           onCancel={clearTrip}
           onHospitalInfo={trip?.hospital_id ? () => showHospital(trip.hospital_id!) : undefined}
+          patient={trip?.hospital_id ? patient : null}
         />
         <div className="flex items-center justify-between gap-2 rounded-3xl bg-white p-3 shadow-lg">
           <div className="w-20 text-center">
@@ -470,6 +477,7 @@ function Vehicle() {
         onSelect={(h) => setSelected(h)}
       />
       <Patient
+        key={patientKey}
         open={open === 'patient'}
         onOpenChange={(o) => setOpen(o ? 'patient' : null)}
         at={origin && [origin.lat, origin.lon]}
@@ -477,6 +485,7 @@ function Vehicle() {
         labels={labels}
         onOpenHospital={setSelected}
         onRoute={routeTo}
+        onRecord={setPatient}
       />
       <HospitalPanel hospital={selected} labels={labels} fromMap={fromMap} onOpenChange={(o) => !o && setSelected(null)} onRoute={routeTo} />
 

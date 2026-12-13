@@ -5,14 +5,15 @@
 It is a phone web app for the crew. There is no sign-in and no dispatcher.
 
 <p align="center">
-  <a href="docs/media/demo.mp4"><img src="docs/media/map.png" width="200" alt="Route preview on the map"></a>
-  <img src="docs/media/route.png" width="200" alt="Why this route: reasons, signals and level crossings">
-  <img src="docs/media/patient.png" width="200" alt="Describing the patient by voice">
-  <img src="docs/media/hospital.png" width="200" alt="Hospital information panel">
-  <img src="docs/media/hospitals.png" width="200" alt="Hospitals sorted by predicted travel time">
+  <a href="docs/media/demo.mp4"><img src="docs/media/map.png" width="160" alt="Route preview on the map"></a>
+  <img src="docs/media/route.png" width="160" alt="Why this route: reasons, signals and level crossings">
+  <img src="docs/media/patient.png" width="160" alt="Patient recorded: closest emergency department and best-equipped hospital">
+  <img src="docs/media/hospital.png" width="160" alt="Hospital information panel">
+  <img src="docs/media/trip.png" width="160" alt="Hospital trip carrying the patient record">
+  <img src="docs/media/hospitals.png" width="160" alt="Hospitals sorted by predicted travel time">
 </p>
 
-▶ **[Watch the 74-second demo](docs/media/demo.mp4)**. It was recorded in Chrome. The GPS position (MG Road) and the speech input are simulated, and the traffic feed is simulated because no live bus data was available.
+▶ **[Watch the 80-second demo](docs/media/demo.mp4)**. It was recorded in Chrome. The GPS position (MG Road) and the speech input are simulated, and the traffic feed is simulated because no live bus data was available.
 
 ---
 
@@ -38,7 +39,8 @@ It is a phone web app for the crew. There is no sign-in and no dispatcher.
 **Patient**
 - At a pickup, the crew describes the patient by voice (English, Hindi or Kannada) or by typing.
 - Keyword rules on the phone turn the description into what the hospital needs (chest pain → cath lab, accident → trauma unit, and so on). They ignore negations and show which words matched. The crew can correct every one.
-- Two suggestions: the nearest emergency department, and the best match for the patient's needs. **The crew decides.**
+- Both options, every time: the **closest emergency department**, and the **best equipped** hospital for the patient's needs. Hospitals are ranked by evidence: verified by a person, then listed on OpenStreetMap, then a related speciality (e.g. "cardiology" for a heart attack). Each option says which kind of evidence it has and flags anything unconfirmed: "call ahead". **The crew decides.**
+- The recorded conditions go with the hospital trip ("Patient: Heart attack / chest pain" on the trip card). They are kept in memory only and cleared at handover.
 
 **Works in the field**
 - With no signal, the app, map areas already viewed and the last hospital list keep working, clearly labelled. A trip shows the straight-line distance and direction instead of a route.

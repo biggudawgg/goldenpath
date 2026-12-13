@@ -2,6 +2,8 @@
 // predictable, explainable ("matched 'chest pain'"), and no health details leave the device. The crew confirms every
 // suggestion; this never decides on its own. Hindi and Kannada words need review by native speakers.
 
+import type { Hospital } from './api'
+
 export type ConditionKey = 'cardiac' | 'stroke' | 'trauma' | 'burns' | 'maternity' | 'child'
 export type Detected = { key: ConditionKey; label: string; needs: string[]; evidence: string }
 
@@ -68,4 +70,39 @@ export function detect(text: string): Detected[] {
     if (Number(m[1]) < ADULT_AGE && !out.has('child')) out.set('child', { key: 'child', label: CONDITIONS.child.label, needs: CONDITIONS.child.needs, evidence: m[0] })
   }
   return [...out.values()]
+}
+
+// --- hospital choice: the closest emergency department, and the best equipped for the patient's needs ---------
+
+/** OSM specialities that suggest (never confirm) a facility: "cardiology" is not proof of a cath lab. */
+export const HINTS: Record<string, string[]> = {
+  cardiac: ['cardiology', 'cardiothoracic surgery', 'cardiac surgery', 'interventional cardiology'],
+  stroke: ['neurology', 'neurosurgery'],
+  trauma: ['trauma', 'orthopaedics', 'orthopedics', 'neurosurgery'],
+  burns: ['burns', 'plastic surgery'],
+  paediatric: ['paediatrics', 'pediatrics', 'neonatology', 'paediatric surgery'],
+  maternity: ['obstetrics', 'gynaecology', 'gynecology', 'maternity'],
+}
+export type Evidence = { need: string; level: 'verified' | 'listed' | 'hint' | 'none'; hint?: string }
+const WEIGHT = { verified: 3, listed: 2, hint: 1, none: 0 }
+
+export function evidence(h: Hospital, need: string): Evidence {
+  const f = h.facilities[need] ?? h.schemes[need]
+  if (f?.available && f.status === 'verified') return { need, level: 'verified' }
+  if (f?.available) return { need, level: 'listed' }
+  const hint = HINTS[need]?.find((s) => h.osm_specialities.includes(s))
+  return hint ? { need, level: 'hint', hint } : { need, level: 'none' }
+}
+
+/** hospitals: sorted by travel time. Best = strongest evidence for the needs, then fastest; never one verified NOT to have a need. */
+export function suggest(hospitals: Hospital[], needs: string[]) {
+  const closest = hospitals.find((h) => h.facilities.emergency?.available) ?? hospitals[0] ?? null
+  let best: { h: Hospital; evidence: Evidence[]; score: number } | null = null
+  for (const h of hospitals) {
+    if (needs.some((n) => (h.facilities[n] ?? h.schemes[n])?.status === 'verified' && (h.facilities[n] ?? h.schemes[n])?.available === false)) continue
+    const ev = needs.map((n) => evidence(h, n))
+    const score = ev.reduce((s, e) => s + WEIGHT[e.level], 0)
+    if (score > (best?.score ?? 0)) best = { h, evidence: ev, score } // strict >: an equal score keeps the faster one
+  }
+  return { closest, best }
 }

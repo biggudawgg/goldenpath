@@ -19,6 +19,7 @@ type Props = {
   onOpenChange: (open: boolean) => void
   onCancel: () => void
   onHospitalInfo?: () => void
+  patient?: string | null
 }
 
 /** Contract rule: badge anything that isn't fresh live data. */
@@ -36,7 +37,7 @@ function useNow(everyMs: number) {
   return now
 }
 
-export function TripSheet({ trip, route, routeError, routeVersion, fix, open, onOpenChange, onCancel, onHospitalInfo }: Props) {
+export function TripSheet({ trip, route, routeError, routeVersion, fix, open, onOpenChange, onCancel, onHospitalInfo, patient }: Props) {
   const now = useNow(30_000)
 
   if (!trip) {
@@ -77,6 +78,7 @@ export function TripSheet({ trip, route, routeError, routeVersion, fix, open, on
               <div className="min-w-0">
                 <p className="text-xs font-medium tracking-wide text-red-600 uppercase">{trip.started ? 'En route' : 'Route preview'}</p>
                 <p className="truncate font-semibold">{label}</p>
+                {patient && <p className="truncate text-xs text-zinc-600">Patient: {patient}</p>}
               </div>
               {route && <DataBadge route={route} />}
             </div>

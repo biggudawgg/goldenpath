@@ -5,7 +5,7 @@ import { buttonVariants } from '@/components/ui/button'
 import { Drawer, DrawerDescription, DrawerHeader, DrawerPanel, DrawerPopup, DrawerTitle } from '@/components/ui/drawer'
 import { Spinner } from '@/components/ui/spinner'
 import { getHospitals, HttpError, type Hospital, type HospitalLabels } from './api'
-import { CONDITIONS, detect, type ConditionKey } from './triage'
+import { CONDITIONS, detect, evidence, suggest as rank, type ConditionKey, type Evidence } from './triage'
 
 // Web Speech API: in Chrome/Edge/Android/Safari; not in TypeScript's DOM types yet, so the little we use is typed here
 type SpeechResult = { isFinal: boolean; 0: { transcript: string } }
@@ -23,9 +23,12 @@ const LANGS = [['en-IN', 'English'], ['hi-IN', 'हिन्दी'], ['kn-IN', 
 const minutes = (s?: number | null) => (s == null ? '–' : `${Math.max(1, Math.round(s / 60))} min`)
 const telHref = (n: string) => `tel:${n.split(/[;,/]/)[0].replace(/[^\d+]/g, '')}`
 
-function Option({ title, h, needs, labels, onOpen, onRoute }: {
-  title: string; h: Hospital; needs: string[]; labels: HospitalLabels; onOpen: () => void; onRoute: () => void
+const BADGE = { verified: ['success', '✓'], listed: ['warning', '?'], hint: ['warning', '~'], none: ['outline', '–'] } as const
+
+function Option({ title, h, evidence: ev, labels, onOpen, onRoute }: {
+  title: string; h: Hospital; evidence: Evidence[]; labels: HospitalLabels; onOpen: () => void; onRoute: () => void
 }) {
+  const unsure = ev.some((e) => e.level !== 'verified')
   return (
     <div className="space-y-2 rounded-2xl border border-zinc-200 p-3">
       <p className="text-xs font-medium tracking-wide text-red-600 uppercase">{title}</p>
@@ -35,16 +38,14 @@ function Option({ title, h, needs, labels, onOpen, onRoute }: {
           <span className="shrink-0 text-sm font-semibold tabular-nums">{minutes(h.eta_s)}</span>
         </span>
         <span className="mt-1 flex flex-wrap gap-1">
-          {needs.map((n) => {
-            const f = h.facilities[n] ?? h.schemes[n]
-            return (
-              <Badge key={n} size="sm" variant={f?.status === 'verified' && f.available ? 'success' : f?.available ? 'warning' : 'outline'}>
-                {f?.status === 'verified' && f.available ? '✓' : f?.available ? '?' : '–'} {(labels.facilities[n] ?? labels.schemes[n] ?? n).split(' (')[0]}
-              </Badge>
-            )
-          })}
+          {ev.map((e) => (
+            <Badge key={e.need} size="sm" variant={BADGE[e.level][0]}>
+              {BADGE[e.level][1]} {(labels.facilities[e.need] ?? labels.schemes[e.need] ?? e.need).split(' (')[0]}{e.hint ? ` (lists ${e.hint})` : ''}
+            </Badge>
+          ))}
         </span>
       </button>
+      {unsure && <p className="text-xs text-amber-800">Not confirmed by a person: call ahead before going.</p>}
       <div className="flex gap-2">
         <button type="button" onClick={onRoute} className={buttonVariants({ variant: 'destructive', className: 'flex-1' })}>Route here</button>
         {h.phone && <a href={telHref(h.phone.number)} className={buttonVariants({ variant: 'outline', className: 'flex-1' })}><Phone aria-hidden /> Call ahead</a>}
@@ -61,16 +62,18 @@ type Props = {
   labels: HospitalLabels | null
   onOpenHospital: (h: Hospital) => void
   onRoute: (h: Hospital) => void
+  /** The patient record the suggestions were made for (null when cleared); shown on the trip card, never stored. */
+  onRecord: (summary: string | null) => void
 }
 
 /** Describe the patient (voice or typing) -> conditions the crew confirms -> nearest emergency vs best match. */
-export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, onOpenHospital, onRoute }: Props) {
+export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, onOpenHospital, onRoute, onRecord }: Props) {
   const [text, setText] = useState('') // health details: kept in memory only, never stored or sent
   const [lang, setLang] = useState<string>('en-IN')
   const [listening, setListening] = useState(false)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [manual, setManual] = useState<Partial<Record<ConditionKey, boolean>>>({})
-  const [result, setResult] = useState<{ nearest: Hospital | null; best: Hospital | null; needs: string[]; labels: HospitalLabels; offline: boolean } | null>(null)
+  const [result, setResult] = useState<{ closest: Hospital | null; best: { h: Hospital; evidence: Evidence[] } | null; needs: string[]; labels: HospitalLabels; offline: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const rec = useRef<Recognition | null>(null)
@@ -106,14 +109,13 @@ export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, 
 
   async function suggest() {
     if (!at) return setError('Waiting for the map or GPS')
+    onRecord(active.length ? active.map((k) => CONDITIONS[k].label).join(', ') : null)
     setBusy(true)
     setError(null)
     try {
-      const [near, best] = await Promise.all([
-        getHospitals(at, ['emergency'], 1),
-        needs.length ? getHospitals(at, needs, 1) : Promise.resolve(null),
-      ])
-      setResult({ nearest: near.hospitals[0] ?? null, best: best?.hospitals[0] ?? null, needs, labels: { facilities: near.facilities, schemes: near.schemes }, offline: !!near.offline })
+      // the 100 nearest by travel time, ranked here: evidence (verified > listed > related speciality) needs every hospital, not a filtered few
+      const r = await getHospitals(at, [], 100)
+      setResult({ ...rank(r.hospitals, needs), needs, labels: { facilities: r.facilities, schemes: r.schemes }, offline: !!r.offline })
     } catch (e) {
       setError(e instanceof HttpError && e.status < 500 ? e.message : 'Hospitals unavailable. Try again.')
     } finally {
@@ -123,6 +125,7 @@ export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, 
 
   function reset() {
     rec.current?.stop()
+    onRecord(null)
     setText('')
     setManual({})
     setResult(null)
@@ -203,24 +206,24 @@ export function Patient({ open, onOpenChange, at, fromMap, labels: knownLabels, 
                   No signal: suggestions come from your last saved hospital list and may not fit this patient or place. Call ahead.
                 </p>
               )}
-              {result.best && result.best.id !== result.nearest?.id && (
-                <Option title={`Best for: ${active.map((k) => CONDITIONS[k].label).join(', ')}`} h={result.best} needs={result.needs} labels={labels}
-                  onOpen={() => onOpenHospital(result.best!)} onRoute={() => onRoute(result.best!)} />
+              {result.closest && (
+                <Option title={result.best?.h.id === result.closest.id ? 'Closest, and best equipped' : 'Closest emergency department'}
+                  h={result.closest} evidence={(result.needs.length ? result.needs : ['emergency']).map((n) => evidence(result.closest!, n))} labels={labels}
+                  onOpen={() => onOpenHospital(result.closest!)} onRoute={() => onRoute(result.closest!)} />
               )}
-              {result.nearest && (
-                <Option title={result.best?.id === result.nearest.id ? 'Nearest emergency, and has what is needed' : 'Nearest emergency department'}
-                  h={result.nearest} needs={result.needs.length ? result.needs : ['emergency']} labels={labels}
-                  onOpen={() => onOpenHospital(result.nearest!)} onRoute={() => onRoute(result.nearest!)} />
+              {result.best && result.best.h.id !== result.closest?.id && (
+                <Option title={`Best equipped for: ${active.map((k) => CONDITIONS[k].label).join(', ')}`} h={result.best.h} evidence={result.best.evidence} labels={labels}
+                  onOpen={() => onOpenHospital(result.best!.h)} onRoute={() => onRoute(result.best!.h)} />
               )}
               {result.needs.length > 0 && !result.best && (
                 <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-                  No hospital within an hour lists {result.needs.map((n) => (labels.facilities[n] ?? n).split(' (')[0].toLowerCase()).join(' + ')}.
-                  Most hospitals have not been checked yet: call ahead before choosing.
+                  No hospital within an hour lists {result.needs.map((n) => (labels.facilities[n] ?? n).split(' (')[0].toLowerCase()).join(' + ')} or a related speciality.
+                  Go to the closest and call ahead.
                 </p>
               )}
-              {!result.nearest && <p className="text-sm text-zinc-500">No hospital with a listed emergency department within an hour.</p>}
+              {!result.closest && <p className="text-sm text-zinc-500">No hospital within an hour.</p>}
               <p className="text-xs text-zinc-400">
-                ✓ verified · ? listed on OpenStreetMap, not verified · – not known. Suggestions only: the crew decides. What you said stays on this phone;
+                ✓ verified · ? listed on OpenStreetMap · ~ related speciality listed · – not known. Suggestions only: the crew decides. What you said stays on this phone;
                 {SpeechCtor ? ' speech-to-text is done by the browser (Chrome sends the audio to Google).' : ''}
               </p>
             </div>

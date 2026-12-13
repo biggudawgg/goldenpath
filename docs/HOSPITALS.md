@@ -53,7 +53,22 @@ The Patient button opens automatically after "Arrived" at a pickup. The crew say
 
 The rules skip negations ("no chest pain", "सीने में दर्द नहीं") and words inside other words ("stable", "heartburn"). The crew can tap to correct any condition.
 
-GoldenPath then offers two choices: the nearest listed emergency department, and the fastest hospital that lists every needed facility. Each shows verified or unverified status and a call button. These are suggestions; the crew decides.
+GoldenPath then always offers two choices, from the 100 hospitals nearest by travel time:
+
+- **Closest emergency department:** the fastest hospital with an emergency department listed.
+- **Best equipped:** the hospital with the strongest evidence for every needed facility, fastest first among equals.
+
+The evidence, from strongest to weakest:
+
+| Evidence | Badge |
+|---|---|
+| Verified by a person | ✓ |
+| Listed on OpenStreetMap | ? |
+| A related speciality listed (e.g. cardiology for a cath lab, neurology or neurosurgery for stroke, orthopaedics for trauma, paediatrics for children, obstetrics or gynaecology for maternity, plastic surgery for burns) | ~ |
+
+A hospital verified *not* to have a needed facility is never suggested. When either option rests on anything short of verification, it says "Not confirmed by a person: call ahead". If nothing fits, it says so and advises the closest. These are suggestions; the crew decides.
+
+The conditions the suggestions were made for go with the hospital trip, shown on the trip card. They stay in memory and are cleared when the crew arrives at the hospital.
 
 What was said stays in memory on the phone. It is never stored or sent. Only the needed facilities go to the server.
 
